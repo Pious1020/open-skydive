@@ -255,7 +255,7 @@ impl Protocol for Gemini {
             }}}),
             Input::Text(t) => json!({ "realtimeInput": { "text": t } }),
             Input::ToolResult { call_id, name, output } => tool_response(&call_id, &name, &output),
-            Input::Audio(..) | Input::Note(_) | Input::Close => return Vec::new(),
+            Input::Audio(..) | Input::Note(_) | Input::Override | Input::Elements(_) | Input::Close => return Vec::new(),
         };
         vec![msg.to_string()]
     }

@@ -112,6 +112,11 @@ pub struct Agent {
     /// The user hung up the live call while an action was waiting (the
     /// review loop read the `Live(false)`): the call ends after it.
     hangup: bool,
+    /// A typed message that opens a live session (local provider): sent
+    /// once the session is up.
+    live_first: Option<String>,
+    /// The live session was opened by typing, not the microphone: Stop ends it.
+    live_typed: bool,
     /// The browser the agent last opened, for web pages opened after it.
     browser: Option<String>,
     /// Recent open/quit actions, to stop the model repeating one in a loop.
@@ -231,6 +236,8 @@ pub fn spawn(shared: Arc<Shared>, feed: Arc<LiveFeed>, usage: Arc<Usage>) -> Sen
                 replaying: false,
                 replied: false,
                 hangup: false,
+                live_first: None,
+                live_typed: false,
                 browser: None,
                 repeats: Repeats::default(),
                 refused_click: None,
@@ -270,6 +277,15 @@ impl Agent {
         while let Ok(cmd) = self.rx.recv() {
             match cmd {
                 AgentCmd::Message(t) if self.instant(&t) => {}
+                // With the local realtime model, typing opens a live session:
+                // one persistent context, command lines acted on as they stream.
+                AgentCmd::Message(t) if self.typed_live() => {
+                    self.live_first = Some(t);
+                    self.live_typed = true;
+                    self.live();
+                    self.live_typed = false;
+                    self.live_first = None;
+                }
                 AgentCmd::Message(t) | AgentCmd::FromApp(t) => {
                     self.repeats.user_asked(&t);
                     self.pending.push(t);
@@ -288,6 +304,11 @@ impl Agent {
                 _ => {}
             }
         }
+    }
+
+    fn typed_live(&self) -> bool {
+        let rt = &self.shared.config.read().realtime;
+        rt.ready() && rt.provider == crate::config::RealtimeProvider::Local
     }
 
     /// Keys and text go to the app the user is working in, never into Open
@@ -406,6 +427,7 @@ impl Agent {
     }
 
     fn reset(&mut self) {
+        crate::realtime::local::forget_session();
         self.history.clear();
         self.pending.clear();
         self.force_hermes = false;

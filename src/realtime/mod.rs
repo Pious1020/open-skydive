@@ -13,6 +13,7 @@
 //! nothing is written to disk.
 
 pub mod gemini;
+pub mod local;
 pub mod openai;
 pub mod player;
 
@@ -49,6 +50,12 @@ pub enum Input {
     /// the request after old turns were dropped). It rides on the next tool
     /// result.
     Note(String),
+    /// The user took the mouse or keyboard during the call (local provider:
+    /// cancel what is in flight and tell the model).
+    Override,
+    /// Local provider: the named controls on screen and where they are, in the
+    /// model's coordinates, for the screenshot sent next.
+    Elements(String),
     /// End the session.
     Close,
 }
@@ -78,6 +85,9 @@ pub enum Output {
     /// turns (tokens before and after): the request may be gone with them.
     ContextTrimmed { from: u64, to: u64 },
     TurnComplete,
+    /// Something the user should know that is not an error and not the model's
+    /// words (the loop paused, the model server is unreachable and being retried).
+    Notice(String),
     Error(String),
     Closed,
 }
@@ -113,6 +123,7 @@ pub fn default_model(provider: RealtimeProvider) -> &'static str {
     match provider {
         RealtimeProvider::Gemini => gemini::DEFAULT_MODEL,
         RealtimeProvider::OpenAi => openai::DEFAULT_MODEL,
+        RealtimeProvider::Local => local::DEFAULT_MODEL,
     }
 }
 
@@ -124,18 +135,23 @@ pub fn connect(
     system: &str,
     tools: &[ToolSpec],
 ) -> Result<(Sender<Input>, Receiver<Output>)> {
+    if cfg.provider == RealtimeProvider::Local {
+        return local::connect(cfg, system, tools);
+    }
     let key = cfg.api_key().ok_or_else(|| {
         anyhow!(
             "no API key for the realtime provider (set {} or realtime.api_key_file)",
             cfg.api_key_env.as_deref().unwrap_or(match cfg.provider {
                 RealtimeProvider::Gemini => "GEMINI_API_KEY",
                 RealtimeProvider::OpenAi => "OPENAI_API_KEY",
+                RealtimeProvider::Local => "LOCAL_API_KEY",
             })
         )
     })?;
     let proto: Box<dyn Protocol> = match cfg.provider {
         RealtimeProvider::Gemini => Box::new(gemini::Gemini::new(cfg, key, system, tools)),
         RealtimeProvider::OpenAi => Box::new(openai::OpenAi::new(cfg, key, system, tools)),
+        RealtimeProvider::Local => unreachable!("handled above"),
     };
     start(proto, cfg.frames_per_second)
 }

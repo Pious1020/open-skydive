@@ -496,6 +496,7 @@ impl SettingsPage {
                     &[
                         (RealtimeProvider::Gemini, "Gemini Live", "Google AI Studio key (GEMINI_API_KEY)"),
                         (RealtimeProvider::OpenAi, "OpenAI Realtime", "OpenAI key (OPENAI_API_KEY)"),
+                        (RealtimeProvider::Local, "Local", "DeepSeek-V4.1 on your own Mac, through skylive"),
                     ],
                 );
             });
@@ -510,6 +511,11 @@ impl SettingsPage {
                     crate::realtime::openai::DEFAULT_VOICE,
                     "https://api.openai.com",
                 ),
+                RealtimeProvider::Local => (
+                    crate::realtime::local::DEFAULT_MODEL,
+                    "system voice",
+                    crate::realtime::local::DEFAULT_URL,
+                ),
             };
             row(ui, pal, "Model", |ui| {
                 opt_text(ui, &mut r.model, default_model, 260.0);
@@ -523,6 +529,7 @@ impl SettingsPage {
             let env = r.api_key_env.clone().unwrap_or_else(|| match r.provider {
                 RealtimeProvider::Gemini => "GEMINI_API_KEY".into(),
                 RealtimeProvider::OpenAi => "OPENAI_API_KEY".into(),
+                RealtimeProvider::Local => "LOCAL_API_KEY".into(),
             });
             row(ui, pal, "API key", |ui| {
                 let src = key_source(None, &env, r.api_key_file.as_deref());

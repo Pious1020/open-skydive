@@ -96,6 +96,9 @@ impl Agent {
         self.coord_space = match rt.provider {
             RealtimeProvider::Gemini => CoordinateSpace::Normalized1000,
             RealtimeProvider::OpenAi => CoordinateSpace::Image,
+            // DeepSeek-V4.1 points on a 0-1000 grid (measured: clicks land
+            // on 0-1000 coordinates of the frame).
+            RealtimeProvider::Local => CoordinateSpace::Normalized1000,
         };
         self.sync_extensions(&cfg);
         let screen = self.ctl.as_ref().map(|c| c.screen_size()).unwrap_or((1440, 900));
@@ -112,6 +115,10 @@ impl Agent {
                 return CallEnd::Failed(drop_reason(&format!("{e:#}")));
             }
         };
+        // The local tick model gets the named controls on screen with each screenshot
+        // (scanned off this loop), so it picks elements rather than guessing pixels.
+        let tick_model = rt.provider == RealtimeProvider::Local;
+        let scan = tick_model.then(|| element_scanner(tx.clone(), screen));
         let player = match Player::new() {
             Ok(p) => Some(p),
             Err(e) => {
@@ -127,8 +134,23 @@ impl Agent {
         self.shared.stop.store(false, Ordering::SeqCst);
         self.usage.begin();
         log::info!("live: session started ({:?}, {})", rt.provider, rt.model.as_deref().unwrap_or(realtime::default_model(rt.provider)));
-        self.shared.push_feed(FeedKind::System, "Live: I can see your screen and hear you.");
+        if self.live_typed {
+            self.shared.push_feed(FeedKind::System, "Live: I can see your screen. Type to steer; Esc Esc ends it.");
+        } else {
+            self.shared.push_feed(FeedKind::System, "Live: I can see your screen and hear you.");
+        }
         self.shared.set_status(Status::Listening);
+        if let Some(t) = self.live_first.take() {
+            // the screen first, so the model's first look is at it, not a guess
+            if let Some(s) = &scan {
+                let _ = s.try_send(());
+            }
+            let _ = tx.send(Input::Frame(first.jpeg.to_vec()));
+            *self.shared.request.lock() = t.clone();
+            self.shared.push_feed(FeedKind::User, t.clone());
+            self.log("user", &t);
+            let _ = tx.send(Input::Text(t));
+        }
 
         let fps = if rt.frames_per_second > 0.0 { rt.frames_per_second } else { 1.0 };
         let frame_every = Duration::from_secs_f32(1.0 / fps.clamp(0.2, 4.0));
@@ -170,7 +192,9 @@ impl Agent {
         // The screen just before the last action, for the done check.
         let mut before_last: Option<std::sync::Arc<Vec<u8>>> = None;
         // A stronger model to ask when the call gets stuck.
-        let mut desk = crate::advisor::Desk::new(crate::advisor::Advisor::new(&cfg));
+        // The local tick model answers in one-line commands with no `point`/`find`/`think`
+        // tools, and its advisor would be the same local model: those helpers are off for it.
+        let mut desk = crate::advisor::Desk::new(if tick_model { None } else { crate::advisor::Advisor::new(&cfg) });
         if let Some(name) = desk.name() {
             log::info!("live: advisor is {name}");
         }
@@ -486,7 +510,8 @@ impl Agent {
                         }
                         // First click on a screen that nothing can confirm: check
                         // the model's aim on that screen first.
-                        if let Some(p) = click_at
+                        if !tick_model
+                            && let Some(p) = click_at
                             && let Some(target) = call.args.get("target").and_then(|v| v.as_str())
                             && let Some(marks) = self.aim_marks(p, target, aim.checked.as_deref())
                             && aim.start(&marks.0, target, marks.1)
@@ -589,6 +614,9 @@ impl Agent {
                                 last_frame_at = f.at;
                                 last_captured = f.captured;
                                 last_frame_sent = Instant::now();
+                                if let Some(s) = &scan {
+                                    let _ = s.try_send(());
+                                }
                                 let _ = tx.send(Input::Frame(f.jpeg.to_vec()));
                                 doubt.step(click_at.is_some(), changed);
                                 if click_at.is_some() {
@@ -688,6 +716,10 @@ impl Agent {
                             self.shared.set_status(Status::Listening);
                         }
                     }
+                    Ok(Output::Notice(n)) => {
+                        log::info!("live: notice: {n}");
+                        self.shared.push_feed(FeedKind::System, n);
+                    }
                     Ok(Output::Error(e)) => {
                         let e = crate::redact::redact(&e);
                         log::warn!("live: error {e}");
@@ -717,6 +749,10 @@ impl Agent {
                     Ok(super::AgentCmd::Stop) => {
                         glide.stop();
                         self.halt(player.as_ref(), turn_open, &mut halted);
+                        if self.live_typed {
+                            hung_up = true;
+                            break 'session;
+                        }
                     }
                     Ok(super::AgentCmd::Resume) => self.shared.takeover.store(false, Ordering::SeqCst),
                     Ok(_) => {}
@@ -750,12 +786,23 @@ impl Agent {
                             self.frame_size = (f.width, f.height);
                             last_captured = f.captured;
                             last_frame_sent = Instant::now();
+                            if let Some(s) = &scan {
+                                let _ = s.try_send(());
+                            }
                             let _ = tx.send(Input::Frame(f.jpeg.to_vec()));
                         }
+                    }
+                    if self.shared.live_override.swap(false, Ordering::SeqCst) {
+                        let _ = tx.send(Input::Override);
                     }
                     if self.shared.stop_requested() {
                         glide.stop();
                         self.halt(player.as_ref(), turn_open, &mut halted);
+                        // A typed session has no microphone to hang up: Stop ends it.
+                        if self.live_typed {
+                            hung_up = true;
+                            break 'session;
+                        }
                     }
                 }
             }
@@ -1315,6 +1362,102 @@ fn poll_until<T>(budget: Duration, poll: Duration, mut f: impl FnMut() -> Option
             return None;
         }
         std::thread::sleep(poll);
+    }
+}
+
+/// A thread that scans the front window's named controls when pinged and sends them to
+/// the call as one line per control: role, label, centre in 0-1000 coordinates.
+fn element_scanner(tx: crossbeam_channel::Sender<Input>, screen: (i32, i32)) -> crossbeam_channel::Sender<()> {
+    let (ping, pings) = crossbeam_channel::bounded::<()>(1);
+    let _ = std::thread::Builder::new().name("ax-elements".into()).spawn(move || {
+        while pings.recv().is_ok() {
+            let els = crate::ax::named_on_screen(None);
+            let web = crate::ax::web_area();
+            if tx.send(Input::Elements(format_elements(&els, screen, web))).is_err() {
+                break;
+            }
+        }
+    });
+    ping
+}
+
+/// Named controls as the model sees them, top to bottom, at most 60 and 1,800 characters
+/// (about 500 tokens: each costs prefill on every screenshot tick). Only things one acts on,
+/// and headings; the screenshot carries the rest of the text.
+/// In a browser (`web` is the page's frame) only the page's controls are listed, plus the
+/// address bar: the tab strip and toolbar would otherwise fill the list (forty open tabs are
+/// forty entries) and the page would not appear in it at all.
+fn format_elements(els: &[crate::ax::Element], screen: (i32, i32), web: Option<(f64, f64, f64, f64)>) -> String {
+    let (w, h) = (screen.0.max(1) as f64, screen.1.max(1) as f64);
+    let mut rows: Vec<(f64, f64, String)> = els
+        .iter()
+        .filter(|e| e.frame.2 > 2.0 && e.frame.3 > 2.0)
+        .filter_map(|e| {
+            let (cx, cy) = e.center();
+            if !(0.0..=w).contains(&cx) || !(0.0..=h).contains(&cy) {
+                return None;
+            }
+            let label: String = e.label.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(70).collect();
+            if label.is_empty() {
+                return None;
+            }
+            let role = e.role.trim_start_matches("AX").to_lowercase();
+            const KEEP: &[&str] = &[
+                "button", "link", "textfield", "textarea", "searchfield", "checkbox", "radiobutton", "popupbutton",
+                "combobox", "menuitem", "menubutton", "tab", "heading", "slider", "switch", "disclosuretriangle",
+            ];
+            if !KEEP.contains(&role.as_str()) {
+                return None;
+            }
+            if let Some((wx, wy, ww, wh)) = web {
+                let in_page = cx >= wx && cx <= wx + ww && cy >= wy && cy <= wy + wh;
+                let address_bar = role == "textfield" && (label.contains("smart search") || label.to_lowercase().contains("address"));
+                if !in_page && !address_bar {
+                    return None;
+                }
+            }
+            Some((cy, cx, format!("{role} \"{}\" {:.0},{:.0}", label.replace('"', "'"), cx / w * 1000.0, cy / h * 1000.0)))
+        })
+        .collect();
+    rows.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap_or(std::cmp::Ordering::Equal));
+    rows.dedup_by(|a, b| a.2 == b.2);
+    let mut out = String::new();
+    for (_, _, r) in rows.into_iter().take(60) {
+        if out.len() + r.len() > 1800 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push_str("; ");
+        }
+        out.push_str(&r);
+    }
+    out
+}
+
+#[cfg(test)]
+mod element_list_tests {
+    use super::format_elements;
+    use crate::ax::Element;
+
+    fn el(role: &str, label: &str, x: f64, y: f64) -> Element {
+        Element { role: role.into(), label: label.into(), frame: (x - 10.0, y - 5.0, 20.0, 10.0) }
+    }
+
+    #[test]
+    fn in_a_browser_the_page_is_listed_not_the_tabs() {
+        let mut els = vec![el("AXTextField", "smart search field", 750.0, 66.0)];
+        for i in 0..60 {
+            els.push(el("AXRadioButton", &format!("Some open tab number {i}"), 20.0 + i as f64 * 20.0, 100.0));
+        }
+        els.push(el("AXTextField", "Search City or Zip Code", 300.0, 180.0));
+        els.push(el("AXStaticText", "Partly cloudy", 300.0, 400.0));
+        let out = format_elements(&els, (1512, 982), Some((0.0, 120.0, 1512.0, 862.0)));
+        assert!(out.contains("Search City or Zip Code"), "{out}");
+        assert!(out.contains("smart search field"));
+        assert!(!out.contains("open tab"), "{out}");
+        assert!(!out.contains("Partly cloudy"), "static text is left to the screenshot");
+        // the position is in 0-1000 of the screen
+        assert!(out.contains("198,183"), "{out}");
     }
 }
 

@@ -223,7 +223,7 @@ impl Protocol for OpenAi {
                 }
                 self.maybe_create(&mut out);
             }
-            Input::Audio(..) | Input::Note(_) | Input::Close => {}
+            Input::Audio(..) | Input::Note(_) | Input::Override | Input::Elements(_) | Input::Close => {}
         }
         out
     }

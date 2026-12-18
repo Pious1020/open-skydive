@@ -159,8 +159,8 @@ impl Voice {
         // With a realtime model set up, the microphone opens a live call:
         // audio and screen video stream straight to the model.
         let rt = self.shared.config.read().realtime.clone();
-        log::info!("microphone on (live call: {})", rt.enabled && rt.api_key().is_some());
-        if rt.enabled && rt.api_key().is_some() {
+        log::info!("microphone on (live call: {})", rt.ready());
+        if rt.ready() {
             self.live_requested = true;
             let _ = self.agent.send(AgentCmd::Live(true));
         }
@@ -677,7 +677,7 @@ fn transcribe(
 
 /// On-device recognition with the macOS Speech framework.
 #[cfg(target_os = "macos")]
-mod system {
+pub(crate) mod system {
     use anyhow::{anyhow, bail, Result};
     use block2::RcBlock;
     use objc2::AllocAnyThread;

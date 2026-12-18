@@ -486,6 +486,9 @@ pub enum RealtimeProvider {
     Gemini,
     /// OpenAI Realtime API.
     OpenAi,
+    /// A model on your own hardware behind `skylive` (llama-server with
+    /// DeepSeek-V4.1), usually reached through an SSH tunnel.
+    Local,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -512,6 +515,24 @@ pub struct RealtimeConfig {
     pub language: Option<String>,
     /// Screen frames per second sent to the model (providers cap this).
     pub frames_per_second: f32,
+    /// Local provider: the skylive server (default http://127.0.0.1:18081).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Local provider: "chat" (no reasoning, fastest), or "low", "medium",
+    /// "high" reasoning effort.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+    /// Local provider: a streaming voice server (skyfast/server/caramel_tts.py), e.g.
+    /// http://127.0.0.1:18090. Unset: the system voice. `voice` picks the voice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tts_url: Option<String>,
+}
+
+impl RealtimeConfig {
+    /// Whether a live session can start: the local provider needs no key.
+    pub fn ready(&self) -> bool {
+        self.enabled && (self.provider == RealtimeProvider::Local || self.api_key().is_some())
+    }
 }
 
 impl Default for RealtimeConfig {
@@ -525,6 +546,9 @@ impl Default for RealtimeConfig {
             voice: None,
             language: None,
             frames_per_second: 1.0,
+            url: None,
+            thinking: None,
+            tts_url: None,
         }
     }
 }
@@ -535,6 +559,7 @@ impl RealtimeConfig {
             match self.provider {
                 RealtimeProvider::Gemini => "GEMINI_API_KEY",
                 RealtimeProvider::OpenAi => "OPENAI_API_KEY",
+                RealtimeProvider::Local => "LOCAL_API_KEY",
             }
             .to_string()
         });
