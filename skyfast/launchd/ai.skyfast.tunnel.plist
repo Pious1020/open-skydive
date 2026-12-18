@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Laptop. Replace MODEL_HOST with the ssh name of the model host and HOME_DIR with your home. -->
+<plist version="1.0"><dict>
+<key>Label</key><string>ai.skyfast.tunnel</string>
+<key>ProgramArguments</key><array>
+<string>/usr/bin/ssh</string>
+<string>-o</string><string>BatchMode=yes</string>
+<string>-o</string><string>ExitOnForwardFailure=yes</string>
+<string>-o</string><string>ServerAliveInterval=15</string>
+<string>-o</string><string>ServerAliveCountMax=3</string>
+<string>-N</string>
+<string>-L</string><string>18080:127.0.0.1:18080</string>
+<string>-L</string><string>18081:127.0.0.1:18081</string>
+<string>MODEL_HOST</string>
+</array>
+<key>WorkingDirectory</key><string>HOME_DIR</string>
+<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>20</integer>
+<key>StandardOutPath</key><string>HOME_DIR/Library/Logs/skyfast-tunnel.log</string><key>StandardErrorPath</key><string>HOME_DIR/Library/Logs/skyfast-tunnel.log</string>
+</dict></plist>
