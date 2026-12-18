@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Laptop, optional voice. Replace HOME_DIR. launchd cannot read ~/Documents, so copy
+     caramel_tts.py to HOME_DIR/.local/share/skyfast first. -->
+<plist version="1.0"><dict>
+<key>Label</key><string>ai.skyfast.caramel</string>
+<key>ProgramArguments</key><array>
+<string>HOME_DIR/Developer/caramel-2/.venv/bin/python</string>
+<string>caramel_tts.py</string>
+</array>
+<key>WorkingDirectory</key><string>HOME_DIR/.local/share/skyfast</string>
+<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>20</integer>
+<key>StandardOutPath</key><string>HOME_DIR/Library/Logs/skyfast-caramel.log</string><key>StandardErrorPath</key><string>HOME_DIR/Library/Logs/skyfast-caramel.log</string>
+</dict></plist>
