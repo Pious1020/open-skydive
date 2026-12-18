@@ -1,0 +1,18 @@
+# Open Skydive
+
+> Open Skydive is an open-source, real-time computer-use agent for macOS, written in Rust. You talk or type; it sees your screen, moves the mouse, clicks, types and talks back. It is an independent open-source alternative to OpenAI Skydive, not affiliated with OpenAI.
+
+- Works with local models (Ollama, LM Studio, vLLM) or OpenAI, Anthropic, OpenRouter and other OpenAI-compatible servers.
+- Live voice calls with Gemini Live or OpenAI Realtime while it watches the screen (experimental).
+- A local reflex engine clicks coloured targets in about 42 ms with no model in the loop.
+- 12 bundled skills, custom SKILL.md skills and MCP servers.
+- Sending messages, permanent deletes and purchases pause for review; destructive commands are blocked.
+- macOS 12.3 or later. Licensed MIT or Apache-2.0.
+
+## Links
+
+- [Website](https://rikinshah787.github.io/open-skydive/)
+- [Source code and README](https://github.com/Rikinshah787/open-skydive)
+- [Quick start](https://github.com/Rikinshah787/open-skydive#quick-start)
+- [Benchmarks: click accuracy, talking, reflex speed, live latency, and how to reproduce them](https://github.com/Rikinshah787/open-skydive/blob/main/docs/benchmarks.md)
+- [Live calls: checked clicks, the per-screen aim check, the advisor model, lessons](https://github.com/Rikinshah787/open-skydive/blob/main/docs/live-calls.md)

@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chess benchmark</title>
+<!--
+  A chess board for measuring how accurately the agent clicks.
+  You play white by clicking a piece, then its destination. The computer
+  plays black: it takes the most valuable piece it can, else a random move.
+  Castling and en passant are left out; pawns promote to queens.
+
+  ?plain=1   squares carry no accessible names (like most chess sites), so
+             only the model's aim decides where a click lands.
+  default    each square is a button named for screen readers, e.g.
+             "e2 white pawn", so clicks can be checked and found by name.
+  ?black=1   you play black: the board is drawn from black's side (a1 at
+             the top right, as chess sites do) and the computer moves first.
+
+  The layout is fixed: the board's top-left corner is at (40, 80) and each
+  square is 72 px, so square centres are known exactly for scoring
+  (from black's side, file a is the rightmost column and rank 1 the top row).
+-->
+<style>
+  html, body { margin: 0; background: #f4f1ea; font: 16px -apple-system, Helvetica, sans-serif; color: #222; }
+  #board { position: absolute; left: 40px; top: 80px; width: 576px; height: 576px; display: grid;
+           grid-template: repeat(8, 72px) / repeat(8, 72px); box-shadow: 0 2px 10px #0003; }
+  .sq { border: 0; padding: 0; margin: 0; width: 72px; height: 72px; font-size: 52px; line-height: 72px;
+        text-align: center; cursor: pointer; user-select: none; font-family: "Apple Symbols", "Segoe UI Symbol", serif; }
+  .light { background: #eedcb5; } .dark { background: #b58863; }
+  .sel { box-shadow: inset 0 0 0 4px #2a7de1; }
+  .last { background-image: linear-gradient(#f6f66955, #f6f66955); }
+  .white { color: #fff; text-shadow: 0 0 2px #000, 0 0 1px #000; } .black { color: #111; }
+  .files { position: absolute; left: 40px; top: 660px; width: 576px; display: grid; grid-template-columns: repeat(8, 72px); text-align: center; color: #555; }
+  .ranks { position: absolute; left: 16px; top: 80px; display: grid; grid-template-rows: repeat(8, 72px); align-items: center; color: #555; }
+  #side { position: absolute; left: 660px; top: 80px; width: 560px; }
+  h1 { position: absolute; left: 40px; top: 18px; margin: 0; font-size: 26px; }
+  #status { font-size: 22px; font-weight: 600; margin-bottom: 12px; }
+  #log, #clicks { font: 14px ui-monospace, Menlo, monospace; white-space: pre-wrap; }
+  #moves { max-height: 300px; overflow: auto; }
+</style>
+</head>
+<body>
+<h1>Chess benchmark</h1>
+<div class="ranks"><div>8</div><div>7</div><div>6</div><div>5</div><div>4</div><div>3</div><div>2</div><div>1</div></div>
+<div id="board" role="grid" aria-label="Chess board"></div>
+<div class="files"><div>a</div><div>b</div><div>c</div><div>d</div><div>e</div><div>f</div><div>g</div><div>h</div></div>
+<div id="side">
+  <div id="status" role="status">Your move (white)</div>
+  <div id="clicks"></div>
+  <div id="log" role="log">clicked: nothing yet</div>
+  <h3>Moves</h3>
+  <div id="moves"></div>
+</div>
+<script>
+const PARAMS = new URLSearchParams(location.search);
+const PLAIN = PARAMS.has("plain");
+// The side you play; the computer plays the other.
+const ME = PARAMS.has("black") ? "b" : "w", AI = ME === "w" ? "b" : "w";
+const SIDE = ME === "w" ? "white" : "black";
+const FILES = "abcdefgh";
+const NAMES = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
+const GLYPH = { p: "♟", n: "♞", b: "♝", r: "♜", q: "♛", k: "♚" };
+const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
+// board[r][f], r = 0 is rank 1. A piece is "wp", "bk", ...; null is empty.
+let board = [];
+let turn = "w", selected = null, last = [], over = false;
+const stats = { clicks: 0, moves: 0, wasted: 0 };
+const history = [];
+
+function setup() {
+  const back = "rnbqkbnr";
+  board = [...Array(8)].map(() => Array(8).fill(null));
+  for (let f = 0; f < 8; f++) {
+    board[0][f] = "w" + back[f]; board[1][f] = "wp";
+    board[7][f] = "b" + back[f]; board[6][f] = "bp";
+  }
+}
+const sqName = (f, r) => FILES[f] + (r + 1);
+const inside = (f, r) => f >= 0 && f < 8 && r >= 0 && r < 8;
+
+function pseudo(b, f, r) {
+  const p = b[r][f]; if (!p) return [];
+  const c = p[0], k = p[1], out = [];
+  const add = (tf, tr) => { if (!inside(tf, tr)) return false; const t = b[tr][tf];
+    if (t && t[0] === c) return false; out.push([tf, tr]); return !t; };
+  const slide = dirs => dirs.forEach(([df, dr]) => { let tf = f + df, tr = r + dr; while (add(tf, tr)) { tf += df; tr += dr; } });
+  if (k === "p") {
+    const d = c === "w" ? 1 : -1, start = c === "w" ? 1 : 6;
+    if (inside(f, r + d) && !b[r + d][f]) { out.push([f, r + d]);
+      if (r === start && !b[r + 2 * d][f]) out.push([f, r + 2 * d]); }
+    for (const df of [-1, 1]) { const tf = f + df, tr = r + d;
+      if (inside(tf, tr) && b[tr][tf] && b[tr][tf][0] !== c) out.push([tf, tr]); }
+  } else if (k === "n") {
+    [[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]].forEach(([df, dr]) => add(f + df, r + dr));
+  } else if (k === "k") {
+    for (let df = -1; df <= 1; df++) for (let dr = -1; dr <= 1; dr++) if (df || dr) add(f + df, r + dr);
+  } else {
+    if (k !== "b") slide([[1,0],[-1,0],[0,1],[0,-1]]);
+    if (k !== "r") slide([[1,1],[1,-1],[-1,1],[-1,-1]]);
+  }
+  return out;
+}
+function apply(b, [f, r], [tf, tr]) {
+  const n = b.map(row => row.slice()); let p = n[r][f];
+  if (p[1] === "p" && (tr === 7 || tr === 0)) p = p[0] + "q";
+  n[tr][tf] = p; n[r][f] = null; return n;
+}
+function inCheck(b, c) {
+  let kf, kr; for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) if (b[r][f] === c + "k") { kf = f; kr = r; }
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) { const p = b[r][f];
+    if (p && p[0] !== c && pseudo(b, f, r).some(([tf, tr]) => tf === kf && tr === kr)) return true; }
+  return false;
+}
+function legal(b, f, r) { const c = b[r][f][0]; return pseudo(b, f, r).filter(t => !inCheck(apply(b, [f, r], t), c)); }
+function allMoves(b, c) { const out = [];
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) if (b[r][f] && b[r][f][0] === c)
+    legal(b, f, r).forEach(t => out.push([[f, r], t])); return out; }
+
+function label(f, r) {
+  const p = board[r][f]; const name = sqName(f, r);
+  return p ? `${name} ${p[0] === "w" ? "white" : "black"} ${NAMES[p[1]]}` : name;
+}
+function render() {
+  const el = document.getElementById("board"); el.innerHTML = "";
+  for (let i = 0; i < 64; i++) {
+    // Rows top to bottom, columns left to right, as seen from your side.
+    const row = Math.floor(i / 8), col = i % 8;
+    const r = ME === "w" ? 7 - row : row, f = ME === "w" ? col : 7 - col;
+    const p = board[r][f];
+    const sq = document.createElement(PLAIN ? "div" : "button");
+    sq.className = "sq " + ((f + r) % 2 ? "light" : "dark") + (p ? (p[0] === "w" ? " white" : " black") : "");
+    if (selected && selected[0] === f && selected[1] === r) sq.classList.add("sel");
+    if (last.some(([lf, lr]) => lf === f && lr === r)) sq.classList.add("last");
+    sq.textContent = p ? GLYPH[p[1]] : "";
+    if (PLAIN) sq.setAttribute("aria-hidden", "true"); else sq.setAttribute("aria-label", label(f, r));
+    sq.dataset.square = sqName(f, r);
+    sq.addEventListener("click", () => clicked(f, r));
+    el.appendChild(sq);
+  }
+  document.getElementById("clicks").textContent =
+    `clicks: ${stats.clicks}  moves: ${stats.moves}  wasted clicks: ${stats.wasted}`;
+  document.getElementById("moves").textContent = history.join("\n");
+}
+function say(s) { document.getElementById("log").textContent = s; }
+function status(s) { document.getElementById("status").textContent = s; }
+
+function clicked(f, r) {
+  stats.clicks++;
+  const p = board[r][f], name = sqName(f, r);
+  if (over || turn !== ME) { stats.wasted++; say(`clicked: ${name} (not your turn)`); return render(); }
+  if (p && p[0] === ME) {
+    selected = [f, r]; say(`clicked: ${name}, selected the ${NAMES[p[1]]}`);
+  } else if (selected) {
+    const ok = legal(board, ...selected).some(([tf, tr]) => tf === f && tr === r);
+    if (ok) { move(selected, [f, r]); return; }
+    stats.wasted++; say(`clicked: ${name}, not a legal move for the selected piece`);
+  } else {
+    stats.wasted++; say(`clicked: ${name}, select one of your pieces first`);
+  }
+  render();
+}
+function move(from, to) {
+  const piece = board[from[1]][from[0]], taken = board[to[1]][to[0]];
+  const text = `${NAMES[piece[1]]} ${sqName(...from)}-${sqName(...to)}${taken ? " takes " + NAMES[taken[1]] : ""}`;
+  board = apply(board, from, to); selected = null; last = [from, to];
+  history.push((turn === ME ? "you: " : "computer: ") + text);
+  if (turn === ME) { stats.moves++; say(`clicked: ${sqName(...to)}, moved ${text}`); }
+  turn = turn === "w" ? "b" : "w";
+  render();
+  const replies = allMoves(board, turn);
+  if (!replies.length) {
+    over = true;
+    status(inCheck(board, turn) ? (turn === AI ? "Checkmate: you win" : "Checkmate: the computer wins") : "Stalemate: draw");
+    return render();
+  }
+  if (turn === AI) { status("Computer is thinking…"); setTimeout(computer, 400); }
+  else status(inCheck(board, ME) ? `Your move (${SIDE}): you are in check` : `Your move (${SIDE})`);
+}
+function computer() {
+  const moves = allMoves(board, AI);
+  let best = -1, pick = [];
+  for (const m of moves) { const t = board[m[1][1]][m[1][0]]; const v = t ? VALUE[t[1]] : 0;
+    if (v > best) { best = v; pick = [m]; } else if (v === best) pick.push(m); }
+  const [from, to] = pick[Math.floor(Math.random() * pick.length)];
+  move(from, to);
+}
+setup();
+if (ME === "b") {
+  // The edge labels follow the board.
+  document.querySelector(".ranks").innerHTML = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<div>${n}</div>`).join("");
+  document.querySelector(".files").innerHTML = [..."hgfedcba"].map((c) => `<div>${c}</div>`).join("");
+  turn = AI; status("Computer is thinking…");
+  // White's first move comes right away, so a screenshot shows your turn.
+  computer();
+} else render();
+</script>
+</body>
+</html>

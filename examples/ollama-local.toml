@@ -1,0 +1,14 @@
+# Fully local: a vision model in Ollama, no API keys, nothing leaves your Mac.
+#   brew install ollama && ollama pull qwen3-vl:8b
+# Voice needs a speech-to-text server; see local-whisper.toml, or turn it off.
+
+[model]
+provider = "openai"                 # Ollama speaks the OpenAI Chat Completions API
+base_url = "http://localhost:11434/v1"
+name = "qwen3-vl:8b"
+vision = true
+tool_protocol = "native"
+coordinate_space = "normalized1000" # Qwen3-VL points on a 0..1000 grid
+
+[voice]
+enabled = false

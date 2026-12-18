@@ -1,0 +1,25 @@
+# OpenAI. Put your key in the environment: export OPENAI_API_KEY=sk-...
+# Any vision model with function calling works; pick a smaller one for [fastest_model].
+
+[model]
+provider = "openai"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+name = "gpt-5"
+vision = true
+tool_protocol = "native"
+coordinate_space = "image"
+
+[fastest_model]           # used when Speed is set to Fastest
+provider = "openai"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+name = "gpt-5-mini"
+vision = true
+coordinate_space = "image"
+
+[voice]
+enabled = true
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+model = "whisper-1"

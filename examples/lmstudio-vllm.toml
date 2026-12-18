@@ -1,0 +1,10 @@
+# LM Studio (port 1234), vLLM (port 8000) or llama.cpp's llama-server (port 8080).
+# All three speak the OpenAI API; only base_url and name change.
+
+[model]
+provider = "openai"
+base_url = "http://localhost:1234/v1"   # vLLM: http://localhost:8000/v1
+name = "qwen3-vl-8b-instruct"           # the model id your server reports
+vision = true
+tool_protocol = "hermes"                # safest choice when the server's tool parser is unknown
+coordinate_space = "normalized1000"

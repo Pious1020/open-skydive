@@ -1,0 +1,15 @@
+# Voice input. Any server with an OpenAI-style /audio/transcriptions endpoint works.
+
+# Groq (very fast hosted Whisper): export GROQ_API_KEY=...
+[voice]
+enabled = true
+base_url = "https://api.groq.com/openai/v1"
+api_key_env = "GROQ_API_KEY"
+model = "whisper-large-v3-turbo"
+early_start = true     # send each phrase as soon as you pause, so work starts mid-sentence
+pause_seconds = 0.7
+speak_replies = false  # read replies aloud with the system voice
+
+# Fully local, e.g. speaches / faster-whisper-server on port 8000:
+# base_url = "http://localhost:8000/v1"
+# model = "Systran/faster-whisper-small"

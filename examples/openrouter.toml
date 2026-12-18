@@ -1,0 +1,11 @@
+# OpenRouter: hundreds of models behind one key. export OPENROUTER_API_KEY=...
+# If a model rejects native tools, Open Skydive switches to Hermes tags by itself.
+
+[model]
+provider = "openai"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+name = "qwen/qwen3-vl-235b-a22b-instruct"
+vision = true
+tool_protocol = "native"
+coordinate_space = "normalized1000"

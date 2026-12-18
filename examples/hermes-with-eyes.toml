@@ -1,0 +1,26 @@
+# Hermes as the brain, a small vision model as the eyes.
+# Hermes models are text-only, so a vision model describes the screen each turn
+# (with coordinates) and Hermes decides what to do using <tool_call> tags.
+#   ollama pull hermes3:8b && ollama pull qwen3-vl:8b
+
+[model]
+provider = "openai"
+base_url = "http://localhost:11434/v1"
+name = "hermes3:8b"
+vision = false            # no images go to this model: [eyes] describes the screen
+tool_protocol = "hermes"  # <tool_call>{"name": ..., "arguments": {...}}</tool_call>
+
+[eyes]
+provider = "openai"
+base_url = "http://localhost:11434/v1"
+name = "qwen3-vl:8b"
+vision = true
+coordinate_space = "normalized1000"
+
+# The same works with hosted Hermes, e.g. through OpenRouter:
+# [model]
+# base_url = "https://openrouter.ai/api/v1"
+# api_key_env = "OPENROUTER_API_KEY"
+# name = "nousresearch/hermes-4-70b"
+# vision = false
+# tool_protocol = "hermes"

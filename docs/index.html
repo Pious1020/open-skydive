@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Open Skydive: open-source computer-use agent for macOS, an OpenAI Skydive alternative</title>
+    <meta
+      name="description"
+      content="Open Skydive is a free, open-source, real-time computer-use agent for macOS, written in Rust. Talk or type: it sees your screen, clicks, types and talks back. Works with local models (Ollama) or OpenAI, Anthropic, Gemini Live and more."
+    />
+    <meta
+      name="keywords"
+      content="open source Skydive alternative, computer use agent, AI desktop agent, macOS AI assistant, voice control Mac, Gemini Live, OpenAI Realtime, Ollama, MCP client, Rust"
+    />
+    <link rel="canonical" href="https://rikinshah787.github.io/open-skydive/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Open Skydive" />
+    <meta property="og:title" content="Open Skydive: talk to your computer and watch it work" />
+    <meta
+      property="og:description"
+      content="An open-source, real-time computer-use agent for macOS. Any model, local or hosted. Live voice calls, 42 ms reflexes, skills and MCP."
+    />
+    <meta property="og:url" content="https://rikinshah787.github.io/open-skydive/" />
+    <meta property="og:image" content="https://rikinshah787.github.io/open-skydive/hero.png" />
+    <meta property="og:image:width" content="1800" />
+    <meta property="og:image:height" content="640" />
+    <meta
+      property="og:image:alt"
+      content="Open Skydive: tell your computer what to do, watch it happen."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0a2463" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="site.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Open Skydive",
+        "description": "An open-source, real-time computer-use agent for macOS, written in Rust. It sees your screen, moves the mouse, clicks, types and talks back.",
+        "url": "https://rikinshah787.github.io/open-skydive/",
+        "image": "https://rikinshah787.github.io/open-skydive/hero.png",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "macOS 12.3 or later",
+        "license": "https://github.com/Rikinshah787/open-skydive#license",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "softwareHelp": "https://github.com/Rikinshah787/open-skydive#readme",
+        "sameAs": ["https://github.com/Rikinshah787/open-skydive"]
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Is Open Skydive free?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Yes. It is open source under MIT or Apache-2.0. With a local model through Ollama there are no API costs at all." }
+          },
+          {
+            "@type": "Question",
+            "name": "Do I need an API key?",
+            "acceptedAnswer": { "@type": "Answer", "text": "No. The default setup runs on your Mac with Ollama. The demo needs no model at all. Hosted models (OpenAI, Anthropic, OpenRouter) and live voice calls (Gemini Live, OpenAI Realtime) need that provider's key." }
+          },
+          {
+            "@type": "Question",
+            "name": "Is Open Skydive the same as OpenAI Skydive?",
+            "acceptedAnswer": { "@type": "Answer", "text": "No. It is an independent open-source alternative, not affiliated with OpenAI. It shares no code or assets with OpenAI's product." }
+          },
+          {
+            "@type": "Question",
+            "name": "What leaves my computer?",
+            "acceptedAnswer": { "@type": "Answer", "text": "With a local model, your screen stays on your Mac. With a hosted model, screenshots go to that provider, and live calls also send microphone audio. Screenshots, video and audio are never written to disk." }
+          },
+          {
+            "@type": "Question",
+            "name": "Does it work on Windows or Linux?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Not yet. It is built and tested on macOS 12.3 or later. Contributions for Linux and Windows are welcome." }
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <header>
+      <nav>
+        <a class="brand" href="./"><img src="icon.svg" width="30" height="30" alt="" />Open Skydive</a>
+        <a class="wide" href="#quick-start">Quick start</a>
+        <a class="wide" href="#models">Models</a>
+        <a class="wide" href="#benchmarks">Benchmarks</a>
+        <a class="wide" href="#faq">FAQ</a>
+        <a href="https://github.com/Rikinshah787/open-skydive">GitHub ↗</a>
+      </nav>
+      <div class="hero">
+        <img class="chute" src="chute.svg" alt="" />
+        <p class="eyebrow">Open source &nbsp;/&nbsp; macOS &nbsp;/&nbsp; Rust</p>
+        <h1>Tell your computer what to do. <br />Watch it happen.</h1>
+        <p class="lede">
+          An open-source alternative to OpenAI Skydive. Talk or type: it sees your screen, moves
+          the mouse, clicks, types and talks back, with any model, local or hosted.
+        </p>
+        <div class="links">
+          <a class="button" href="#quick-start">Get started free <span>→</span></a>
+          <a href="#demo">Watch the demo · 33s ↓</a>
+        </div>
+        <p class="platforms">macOS 12.3+ &nbsp;·&nbsp; No account &nbsp;·&nbsp; MIT or Apache-2.0</p>
+        <div class="bar" aria-hidden="true">
+          <img src="icon.svg" alt="" />
+          <span class="typed">Send the photo to #design</span>
+          <i class="mic"></i>
+          <i class="send">↑</i>
+        </div>
+      </div>
+    </header>
+
+    <div class="toc" aria-label="On this page">
+      <a href="#demo">Demo</a>
+      <a href="#features">Features</a>
+      <a href="#quick-start">Quick start</a>
+      <a href="#using-it">Using it</a>
+      <a href="#safety">Safety</a>
+      <a href="#models">Models</a>
+      <a href="#live-calls">Live calls</a>
+      <a href="#skills-and-mcp">Skills &amp; MCP</a>
+      <a href="#benchmarks">Benchmarks</a>
+      <a href="#under-the-hood">Under the hood</a>
+      <a href="#faq">FAQ</a>
+    </div>
+
+    <main>
+      <section id="demo" class="demo">
+        <div>
+          <p class="eyebrow">Demo · 33 seconds · sound on</p>
+          <h2>Nobody is touching this mouse</h2>
+          <p>
+            “Send the beach photo to the design team.” Open Skydive drags the photo into the chat,
+            types the message and stops to ask before it hits send.
+          </p>
+          <ul>
+            <li><b>Lost in an app?</b> It circles the button and shows you instead of clicking.</li>
+            <li><b>Grab the mouse</b> and it pauses until you choose Resume.</li>
+            <li><b>Reflex mode</b> clicks 1,442 targets a minute, 42 ms each, with no AI model in the loop.</li>
+          </ul>
+          <p class="note">
+            Animated demo on a mock desktop. Voices are AI-generated. To try the interface
+            yourself with no model or API key, run <code>cargo run --release -- --demo</code>.
+          </p>
+        </div>
+        <video class="phone" controls muted loop playsinline autoplay preload="metadata" poster="reel-poster.jpg">
+          <source src="reel.mp4" type="video/mp4" />
+        </video>
+      </section>
+
+      <section id="how-it-works">
+        <p class="eyebrow">How it works</p>
+        <h2>You ask. It looks and acts. You stay in charge.</h2>
+        <div class="steps">
+          <div>
+            <b>1</b>
+            <h3>You ask</h3>
+            <p>Say it out loud or type it: “send the edited photo to the design channel”.</p>
+          </div>
+          <div>
+            <b>2</b>
+            <h3>It looks and acts</h3>
+            <p>It watches your screen, moves its own cursor, clicks and types. Ask it to show you and it circles and labels where to click.</p>
+          </div>
+          <div>
+            <b>3</b>
+            <h3>You stay in charge</h3>
+            <p>Sensitive steps pause with a countdown you can cancel, and “stop” stops it.</p>
+          </div>
+        </div>
+        <figure class="shots">
+          <img src="chat.png" alt="The Open Skydive chat window showing every step the agent takes" loading="lazy" />
+          <img src="review.png" alt="A review card: Send the photo to #design, with Cancel and Continue" loading="lazy" />
+          <figcaption>
+            <b>Left:</b> every thought and action appears in the chat as it happens, and you can
+            pick any model at the top. <b>Right:</b> sending messages, permanent deletes and
+            purchases pause with a countdown. Cancel or press Esc twice to stop it.
+          </figcaption>
+        </figure>
+      </section>
+
+      <section id="features">
+        <p class="eyebrow">Features</p>
+        <h2>One app: any model, voice, reflexes and tools</h2>
+        <div class="grid">
+          <div>
+            <h3>Any model</h3>
+            <p>Ollama, LM Studio and vLLM on your own Mac, or OpenAI, Anthropic, OpenRouter and other OpenAI-compatible servers.</p>
+          </div>
+          <div>
+            <h3>Live voice calls</h3>
+            <p>Talk with Gemini Live or OpenAI Realtime while it watches your screen. First spoken audio in 0.6–0.7 s with Gemini Live.</p>
+          </div>
+          <div>
+            <h3>42 ms reflexes</h3>
+            <p>A local engine clicks coloured targets with no model in the loop, for anything that needs a reaction.</p>
+          </div>
+          <div>
+            <h3>Extensible</h3>
+            <p>12 bundled skills, your own <code>SKILL.md</code> skills, and tools from any MCP server.</p>
+          </div>
+          <div>
+            <h3>Private by default</h3>
+            <p>Screenshots, video and audio are never written to disk. With a local model, your screen stays on your Mac.</p>
+          </div>
+          <div>
+            <h3>Instant voice control</h3>
+            <p>“Stop”, “wait” and “go ahead” are recognised on your Mac and act immediately, with no round trip to a model.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="quick-start">
+        <p class="eyebrow">Quick start</p>
+        <h2>Try it in a minute</h2>
+        <p>
+          You need macOS 12.3 or later and Rust 1.85 or later (<a href="https://rustup.rs">rustup.rs</a>).
+        </p>
+        <h3>See it first</h3>
+        <p>The demo needs no model and no API key.</p>
+        <pre><code>git clone https://github.com/Rikinshah787/open-skydive.git
+cd open-skydive
+cargo run --release -- --demo</code></pre>
+        <h3>Run it for real</h3>
+        <p>The default setup is fully local, using <a href="https://ollama.com">Ollama</a>.</p>
+        <pre><code>ollama pull qwen3-vl:8b      # with Ollama installed and running
+cargo run --release</code></pre>
+        <p>
+          Press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>Space</kbd> anywhere to show the bar, then type or
+          click the mic. macOS asks for <a href="#permissions">permissions</a> the first time each
+          one is needed. Prefer a hosted model? Open <b>Settings → Model</b> in the chat window and
+          enter the server URL, model and API key.
+        </p>
+        <h3>Install as a macOS app</h3>
+        <p>
+          Recommended for daily use. The app gets its own entries in System Settings instead of
+          borrowing your terminal’s permissions.
+        </p>
+        <pre><code>scripts/make-signing-cert.sh    # optional: keeps permissions across rebuilds
+scripts/bundle-macos.sh
+cp -R "target/Open Skydive.app" /Applications/</code></pre>
+        <div class="cta">
+          <a class="button" href="https://github.com/Rikinshah787/open-skydive">Get the code on GitHub →</a>
+        </div>
+      </section>
+
+      <section id="using-it">
+        <p class="eyebrow">Using it</p>
+        <h2>Things to try</h2>
+        <ul class="tries">
+          <li>“Open Safari and find the weather in Lisbon.”</li>
+          <li>“Show me where to add a layer mask.”</li>
+          <li>“Rename the screenshots on my desktop by date.”</li>
+        </ul>
+        <div class="table">
+          <table>
+            <thead>
+              <tr><th>To</th><th>Do this</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Show the bar</td><td><kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>Space</kbd></td></tr>
+              <tr><td>Speak</td><td>Click the mic and talk. Pauses send what you’ve said so far.</td></tr>
+              <tr><td>Steer mid-task</td><td>Type or say it. The newest instruction wins.</td></tr>
+              <tr><td>Control it instantly</td><td>Say “stop”, “wait” or “go ahead”.</td></tr>
+              <tr><td>Take over</td><td>Move the mouse, then choose <b>Resume</b> or <b>Stop</b>. In a live call, say “stop” instead.</td></tr>
+              <tr><td>Stop</td><td>The stop button, <kbd>Esc</kbd> <kbd>Esc</kbd>, or <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>Space</kbd>.</td></tr>
+              <tr><td>Start with a task</td><td><code>cargo run --release -- --task "Open Safari and find the weather in Lisbon"</code></td></tr>
+              <tr><td>Use a small floating orb</td><td>Set <code>compact = true</code> under <code>[behavior]</code>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="safety">
+        <p class="eyebrow">Safety and privacy</p>
+        <h2>A safety net on every action</h2>
+        <ul>
+          <li><b>Review before risky steps.</b> Sending messages, permanent deletes and purchases pause with a countdown. Destructive commands are blocked.</li>
+          <li><b>What leaves your Mac.</b> With a local model, your screen stays on your Mac. With a hosted model, screenshots go to that provider, and live calls also send microphone audio.</li>
+          <li><b>What is saved.</b> Your settings, text transcripts and weekly active time, all on your Mac. Turn transcripts off in <b>Settings → Usage &amp; privacy</b>.</li>
+        </ul>
+        <p>These checks are a safety net, not a guarantee. Watch what it does, especially at first.</p>
+        <h3 id="permissions">Permissions</h3>
+        <p>macOS asks the first time each one is needed (<b>System Settings → Privacy &amp; Security</b>).</p>
+        <div class="table">
+          <table>
+            <thead><tr><th>Permission</th><th>Why</th></tr></thead>
+            <tbody>
+              <tr><td>Screen Recording</td><td>To see the screen</td></tr>
+              <tr><td>Accessibility</td><td>To move the mouse, click and type</td></tr>
+              <tr><td>Microphone</td><td>Voice input</td></tr>
+              <tr><td>Speech Recognition</td><td>On-device transcription</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="models">
+        <p class="eyebrow">Choose a model</p>
+        <h2>Local, hosted, or both</h2>
+        <p>
+          Most options are on the app’s Settings page. They’re stored in
+          <code>~/Library/Application Support/open-skydive/config.toml</code>, created on first
+          run. <code>--config-path</code> prints the location and <code>--print-config</code>
+          prints the settings in effect. To configure by file, start from an example:
+        </p>
+        <div class="table">
+          <table>
+            <thead><tr><th>Example</th><th>Setup</th></tr></thead>
+            <tbody>
+              <tr><td><a href="https://github.com/Rikinshah787/open-skydive/blob/main/examples/ollama-local.toml"><code>ollama-local.toml</code></a></td><td>Fully local with Ollama. No API keys.</td></tr>
+              <tr><td><a href="https://github.com/Rikinshah787/open-skydive/blob/main/examples/openai.toml"><code>openai.toml</code></a></td><td>OpenAI</td></tr>
+              <tr><td><a href="https://github.com/Rikinshah787/open-skydive/blob/main/examples/anthropic.toml"><code>anthropic.toml</code></a></td><td>Anthropic Claude</td></tr>
+              <tr><td><a href="https://github.com/Rikinshah787/open-skydive/blob/main/examples/openrouter.toml"><code>openrouter.toml</code></a></td><td>Any model on OpenRouter</td></tr>
+              <tr><td><a href="https://github.com/Rikinshah787/open-skydive/blob/main/examples/lmstudio-vllm.toml"><code>lmstudio-vllm.toml</code></a></td><td>LM Studio, vLLM or a llama.cpp server</td></tr>
+              <tr><td><a href="https://github.com/Rikinshah787/open-skydive/blob/main/examples/hermes-with-eyes.toml"><code>hermes-with-eyes.toml</code></a></td><td>A text-only Hermes model paired with a vision model</td></tr>
+              <tr><td><a href="https://github.com/Rikinshah787/open-skydive/blob/main/examples/local-whisper.toml"><code>local-whisper.toml</code></a></td><td>Voice through Groq or a local Whisper server</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>To try a model without editing files:</p>
+        <pre><code>OPEN_SKYDIVE_BASE_URL=https://openrouter.ai/api/v1 \
+OPEN_SKYDIVE_MODEL=qwen/qwen3-vl-235b-a22b-instruct \
+OPEN_SKYDIVE_API_KEY=$OPENROUTER_API_KEY \
+cargo run --release</code></pre>
+        <p>
+          Results depend heavily on the model. Small local models handle simple tasks, while
+          larger models are far more reliable.
+        </p>
+      </section>
+
+      <section id="live-calls">
+        <p class="eyebrow">Live calls · Experimental</p>
+        <h2>Like a video call with your computer</h2>
+        <p>
+          You talk, it watches your screen, answers out loud and acts while it talks. A live call
+          needs a Gemini or OpenAI API key. Turn it on in <b>Settings → Live</b>, or in the config
+          file:
+        </p>
+        <pre><code>[realtime]
+enabled = true
+provider = "gemini"         # gemini | openai
+# model = "gemini-4-live"   # defaults per provider
+# api_key_env = "GEMINI_API_KEY"
+# language = "en-US"
+frames_per_second = 1.0</code></pre>
+        <p>
+          Then click the mic, or launch straight into a call with <code>--listen</code>. You can
+          talk over it at any time; headphones make interrupting instant.
+        </p>
+        <ul>
+          <li><b>Talk over it.</b> Open Skydive holds the microphone back while the model speaks and listens on your Mac for your words. Say “stop”, “wait” or anything new and its voice is cut.</li>
+          <li><b>Noise-tolerant.</b> Voice detection is tuned so a fan or typing doesn’t cancel what it’s doing.</li>
+          <li><b>Your language.</b> Set <code>[realtime] language</code> so an accent doesn’t make it switch languages.</li>
+          <li><b>Nothing stored.</b> Audio and frames pass through memory on their way to the socket.</li>
+        </ul>
+      </section>
+
+      <section id="skills-and-mcp">
+        <p class="eyebrow">Skills and MCP</p>
+        <h2>Teach it new jobs</h2>
+        <p>
+          <b>Skills</b> are folders with a <code>SKILL.md</code>, the same format as Claude skills:
+          a name and description, then Markdown instructions. Only names and descriptions go into
+          the prompt; the agent loads a skill’s full instructions when a task calls for it.
+        </p>
+        <p class="chips">
+          <span>browser</span><span>calendar</span><span>email</span><span>files</span><span>forms</span><span>LinkedIn</span><span>macOS</span><span>messaging</span><span>research</span><span>shopping and booking</span><span>spreadsheets</span><span>writing</span>
+        </p>
+        <p>
+          These 12 ship with the app and are copied to <code>&lt;config dir&gt;/skills/</code> on
+          first start. Add your own there.
+        </p>
+        <p>
+          <b>MCP servers</b> add their tools next to the computer-use tools. Local commands (stdio)
+          and remote URLs (streamable HTTP) both work:
+        </p>
+        <pre><code>[[mcp.servers]]
+name = "filesystem"
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "/Users/you/Documents"]
+
+[[mcp.servers]]
+name = "remote-tools"
+url = "https://example.com/mcp"</code></pre>
+      </section>
+
+      <section id="benchmarks">
+        <p class="eyebrow">Benchmarks</p>
+        <h2>Fast where speed matters</h2>
+        <p>
+          A built-in reaction test: a 16×16 grid where one square lights up at a time, in a 30 s
+          run counted by the test window itself.
+        </p>
+        <figure>
+          <figcaption>Clicks per minute, higher is better</figcaption>
+          <div class="measure"><span>Open Skydive reflex · 42 ms average reaction</span><strong>1,442</strong></div>
+          <div class="track ours"><div style="width: 100%"></div></div>
+          <div class="measure"><span>Skydive, fast (published) · 178 ms</span><strong>322</strong></div>
+          <div class="track"><div style="width: 22.3%"></div></div>
+          <div class="measure"><span>Skydive (published) · 271 ms</span><strong>213</strong></div>
+          <div class="track"><div style="width: 14.8%"></div></div>
+          <div class="measure"><span>Screenshot → model → click loop (published) · 4,507 ms</span><strong>12.1</strong></div>
+          <div class="track"><div style="width: 0.84%"></div></div>
+        </figure>
+        <p>
+          721 hits, 0 misses. Median reaction 37 ms, p90 51 ms. Capture at 60 fps, 0.22 ms
+          detection per frame, 0.07 ms per input.
+        </p>
+        <p class="callout">
+          <b>Not like for like.</b> The reflex engine runs entirely on your Mac with no model in
+          the loop: the model hands it a goal and it perceives and clicks locally. The other rows
+          are published figures for model-driven agents. The point is the design: anything that
+          needs a reaction shouldn’t wait for a model round trip.
+        </p>
+        <h3>Live mode with Gemini Live (<code>gemini-4-live</code>), all tools loaded</h3>
+        <div class="table">
+          <table>
+            <tbody>
+              <tr><td>Session accepted</td><td class="num">270–430 ms</td></tr>
+              <tr><td>First spoken audio after a request</td><td class="num">600–700 ms</td></tr>
+              <tr><td>Tool call for “open chrome and go to my linkedin messages”</td><td class="num">~500 ms</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Measured on an Apple M5 MacBook (macOS 27), release build. Run them yourself:</p>
+        <pre><code>cargo run --release -- --bench-reflex --seconds 30          # needs Screen Recording + Accessibility
+cargo test --release live_gemini -- --ignored --nocapture   # needs a Gemini key</code></pre>
+      </section>
+
+      <section id="under-the-hood">
+        <p class="eyebrow">Under the hood</p>
+        <h2>One Rust binary, three engines</h2>
+        <p>
+          Open Skydive is built around a shared screen feed and a single action executor. Three
+          engines sit on top of it, chosen by how fast the task needs to react. All of them go
+          through the same safety checks.
+        </p>
+        <div class="table">
+          <table>
+            <thead><tr><th>Engine</th><th>Reacts in</th><th>Use it for</th><th>Model</th></tr></thead>
+            <tbody>
+              <tr><td><b>Agent loop</b></td><td>about a second per step</td><td>multi-step tasks: “reply to Sam”, “rename these files”</td><td>any chat model, or a text model with a vision model as its “eyes”</td></tr>
+              <tr><td><b>Live</b></td><td>conversational</td><td>talking through a task while it watches and acts</td><td>Gemini Live or OpenAI Realtime</td></tr>
+              <tr><td><b>Reflex</b></td><td>milliseconds</td><td>games, “click it when it lights up”</td><td>none: runs locally</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>The agent loop</h3>
+        <p>
+          Each turn is built from the newest instruction and the newest frames of the live feed
+          (10 fps by default). The model’s reply streams, and every tool call runs the moment its
+          arguments are complete, while the model is still writing the rest. After each action the
+          agent waits for the screen to settle before looking again. Models without native
+          function calling can use Hermes-style <code>&lt;tool_call&gt;</code> tags.
+        </p>
+        <p class="chips small">
+          <span>click</span><span>move_mouse</span><span>drag</span><span>scroll</span><span>type_text</span><span>key</span><span>open_app</span><span>open_url</span><span>wait</span><span>annotate</span><span>clear_overlay</span><span>set_overlay_style</span><span>say</span><span>ask_user</span><span>reflex</span><span>done</span><span>use_skill</span>
+        </p>
+        <h3>Reflexes</h3>
+        <p>
+          With the <code>reflex</code> tool, the model hands a perceive-and-act loop to a local
+          engine: a raw capture stream at the display’s refresh rate (up to 120 fps, no scaling or
+          JPEG), colour-blob detection, tracking and a direct click. When the loop ends, the model
+          gets a summary with measured timings for each stage.
+        </p>
+        <h3>Voice</h3>
+        <ul>
+          <li><b>Speech to text:</b> on-device macOS Speech by default (no key, audio never leaves the Mac), or any OpenAI-compatible <code>/audio/transcriptions</code> server such as OpenAI, Groq or a local Whisper.</li>
+          <li><b>Early start:</b> audio is cut into phrases at natural pauses, and each phrase goes to the agent as soon as it is transcribed, so work starts while you’re still talking.</li>
+          <li><b>Spoken replies:</b> the system voice, or any OpenAI-compatible <code>/audio/speech</code> server.</li>
+        </ul>
+        <h3>Limitations</h3>
+        <ul>
+          <li>Built and tested on macOS only. Linux and Windows are untested.</li>
+          <li>Live mode is experimental and needs a realtime API key. There is no acoustic echo cancellation yet, so on laptop speakers interrupting can take a moment; headphones make it instant.</li>
+          <li>Reflexes detect coloured targets; they aren’t general vision.</li>
+        </ul>
+        <a class="more" href="https://github.com/Rikinshah787/open-skydive#under-the-hood"
+          >Architecture diagram and source layout on GitHub →</a
+        >
+      </section>
+
+      <section id="faq">
+        <p class="eyebrow">FAQ</p>
+        <h2>Questions</h2>
+        <h3>Is Open Skydive free?</h3>
+        <p>
+          Yes. It’s open source under MIT or Apache-2.0. With a local model through Ollama there
+          are no API costs at all.
+        </p>
+        <h3>Do I need an API key?</h3>
+        <p>
+          No. The default setup runs on your Mac with Ollama, and the demo needs no model at all.
+          Hosted models and live voice calls need that provider’s key.
+        </p>
+        <h3>Is it the same as OpenAI Skydive?</h3>
+        <p>
+          No. It’s an independent open-source alternative, not affiliated with OpenAI. It shares
+          no code or assets with OpenAI’s product.
+        </p>
+        <h3>What leaves my computer?</h3>
+        <p>
+          With a local model, your screen stays on your Mac. With a hosted model, screenshots go to
+          that provider, and live calls also send microphone audio. Screenshots, video and audio
+          are never written to disk.
+        </p>
+        <h3>Does it work on Windows or Linux?</h3>
+        <p>
+          Not yet. It’s built and tested on macOS 12.3 or later.
+          <a href="https://github.com/Rikinshah787/open-skydive#contributing">Contributions</a>
+          for Linux and Windows are welcome.
+        </p>
+      </section>
+
+      <section class="start">
+        <h2>Ready to watch your computer work?</h2>
+        <p>Free and open source. Run the demo in a minute, no API key needed.</p>
+        <div class="cta">
+          <a class="button" href="#quick-start">Get started →</a>
+          <a class="button ghost" href="https://github.com/Rikinshah787/open-skydive">★ Star on GitHub</a>
+        </div>
+        <p class="note">
+          Found a bug or have an idea?
+          <a href="https://github.com/Rikinshah787/open-skydive/issues">Open an issue</a>. Pull
+          requests are welcome, especially Linux and Windows support, new skills and benchmark
+          results from other machines.
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <a class="brand" href="./"><img src="icon.svg" width="24" height="24" alt="" />Open Skydive</a>
+      <a href="https://github.com/Rikinshah787/open-skydive">GitHub ↗</a>
+      <a href="https://github.com/Rikinshah787/open-skydive#license">MIT or Apache-2.0</a>
+    </footer>
+    <p class="fine">
+      Open Skydive is an independent open-source project. It is not affiliated with or endorsed by
+      OpenAI or Google and shares no code or assets with their products.
+    </p>
+    <script>
+      for (const pre of document.querySelectorAll("pre")) {
+        const b = document.createElement("button");
+        b.className = "copy";
+        b.textContent = "Copy";
+        b.onclick = async () => {
+          await navigator.clipboard.writeText(pre.querySelector("code").innerText);
+          b.textContent = "Copied";
+          setTimeout(() => (b.textContent = "Copy"), 1500);
+        };
+        pre.append(b);
+      }
+    </script>
+  </body>
+</html>

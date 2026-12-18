@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Click benchmark</title>
+<!--
+  The clicks that went wrong in real calls, on one page, for end-to-end
+  checks of the click path (name rules + decider):
+
+  - three icon buttons with no accessible name (like LinkedIn's reactions):
+    nothing on screen names them, so only the screenshot can find them;
+  - a search box with a hidden "Skip to search" link beside it;
+  - a Polish button next to a "Describe your changes" box;
+  - a row of tabs, each with its own "Close" button.
+
+  Every click is logged on the page (#log) and in document.title, so a
+  screenshot or the window title says where it went.
+-->
+<style>
+  body { font: 15px -apple-system, sans-serif; margin: 24px 40px; color: #222; }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  .skip { position: absolute; left: -9999px; }
+  .skip:focus { left: 40px; }
+  .row { display: flex; gap: 14px; align-items: center; margin: 18px 0; }
+  input[type=search], #describe { font: inherit; padding: 8px 10px; border: 1px solid #bbb; border-radius: 6px; }
+  input[type=search] { width: 280px; }
+  #describe { width: 250px; }
+  button { font: inherit; padding: 8px 14px; border-radius: 6px; border: 1px solid #999; background: #f4f4f4; }
+  .post { border: 1px solid #ddd; border-radius: 10px; padding: 16px; width: 520px; }
+  .icons { display: flex; gap: 36px; margin-top: 14px; }
+  .icon { width: 36px; height: 36px; cursor: pointer; }
+  .tabs { display: flex; gap: 2px; }
+  .tab { display: flex; align-items: center; gap: 10px; background: #eee; padding: 8px 12px; border-radius: 8px 8px 0 0; }
+  #log { margin-top: 20px; font-family: ui-monospace, monospace; font-size: 13px; white-space: pre; color: #555; }
+</style>
+</head>
+<body>
+<h1>Click benchmark</h1>
+
+<div class="row">
+  <a class="skip" href="#search" onclick="hit('skip link'); return false">Skip to search</a>
+  <input id="search" type="search" placeholder="I'm looking for…" onfocus="hit('search box')">
+</div>
+
+<div class="row">
+  <input id="describe" placeholder="Describe your changes" onfocus="hit('describe box')">
+  <button onclick="hit('Polish')">Polish</button>
+</div>
+
+<div class="post">
+  <div>Ada Lovelace · 2h</div>
+  <div style="margin-top:8px">Shipped the analytical engine notes today.</div>
+  <div class="icons">
+    <div class="icon" onclick="hit('heart (like)')"><svg viewBox="0 0 24 24" width="36" height="36"><path fill="#e0245e" d="M12 21s-7.5-4.6-10-9.3C.4 8.3 2.4 4.5 6 4.5c2.1 0 3.5 1.1 4.3 2.4h3.4C14.5 5.6 15.9 4.5 18 4.5c3.6 0 5.6 3.8 4 7.2C19.5 16.4 12 21 12 21z"/></svg></div>
+    <div class="icon" onclick="hit('speech bubble (comment)')"><svg viewBox="0 0 24 24" width="36" height="36"><path fill="#1d9bf0" d="M4 4h16v11H8l-4 4z"/></svg></div>
+    <div class="icon" onclick="hit('bookmark (save)')"><svg viewBox="0 0 24 24" width="36" height="36"><path fill="#555" d="M6 3h12v18l-6-4-6 4z"/></svg></div>
+  </div>
+</div>
+
+<div class="row tabs">
+  <div class="tab">Inbox <button onclick="hit('Close Inbox tab')" aria-label="Close">×</button></div>
+  <div class="tab">Feed <button onclick="hit('Close Feed tab')" aria-label="Close">×</button></div>
+  <div class="tab">Jobs <button onclick="hit('Close Jobs tab')" aria-label="Close">×</button></div>
+</div>
+
+<div id="log">clicks:</div>
+
+<script>
+  let n = 0;
+  function hit(what) {
+    n += 1;
+    document.getElementById('log').textContent += '\n' + n + '. ' + what;
+    document.title = 'Click benchmark: ' + n + '. ' + what;
+  }
+  // Clicks on nothing in particular are logged too.
+  document.addEventListener('click', e => {
+    if (e.target === document.body || e.target.classList.contains('post') || e.target.classList.contains('row')) hit('nothing (' + e.clientX + ', ' + e.clientY + ')');
+  });
+</script>
+</body>
+</html>

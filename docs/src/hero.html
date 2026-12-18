@@ -1,0 +1,136 @@
+<!doctype html>
+<!-- Source of docs/hero.png. Render it with scripts/render-hero.sh -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Open Skydive hero</title>
+<style>
+  html, body { margin: 0; background: transparent; }
+  svg { display: block; }
+  .name { font: 700 124px "Avenir Next", sans-serif; letter-spacing: -4px; }
+  .tag  { font: 500 39px "Avenir Next", sans-serif; letter-spacing: -.3px; }
+  .ui   { font: 400 30px -apple-system, sans-serif; letter-spacing: -.3px; }
+</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="640" viewBox="0 0 1800 640">
+  <defs>
+    <clipPath id="frame"><rect width="1800" height="640" rx="36"/></clipPath>
+    <linearGradient id="sky" x1="0" y1="0" x2=".25" y2="1">
+      <stop offset="0" stop-color="#0a2463"/><stop offset=".38" stop-color="#1c55cf"/>
+      <stop offset=".72" stop-color="#4b9bf5"/><stop offset="1" stop-color="#a9d8ff"/>
+    </linearGradient>
+    <radialGradient id="sun" gradientUnits="userSpaceOnUse" cx="1330" cy="560" r="720">
+      <stop offset="0" stop-color="#ffe9c4" stop-opacity="1"/>
+      <stop offset=".32" stop-color="#ffc98a" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#6fb4ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orb" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#3882f6"/><stop offset="1" stop-color="#60c8fc"/>
+    </radialGradient>
+    <radialGradient id="glow"><stop offset=".45" stop-color="#8fd4ff" stop-opacity=".75"/><stop offset="1" stop-color="#8fd4ff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="navy" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b468c"/><stop offset="1" stop-color="#081e5a"/></linearGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#0a2463" stop-opacity=".28"/>
+    </linearGradient>
+    <filter id="drop" x="-20%" y="-60%" width="140%" height="260%"><feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#0a2463" flood-opacity=".32"/></filter>
+    <!-- The app's pointer, same geometry as src/ui/icons.rs -->
+    <path id="pointer" d="M0 0 18 7 9.5 9.5 7 18Z" stroke-linejoin="round" stroke-width="1.6"/>
+    <g id="logo">
+      <circle r="1.55" fill="url(#glow)"/><circle r="1" fill="url(#orb)"/>
+      <circle cx="-.25" cy="-.3" r=".55" fill="#fff" opacity=".16"/>
+      <use href="#pointer" transform="translate(-.4 -.4) scale(.0525)" fill="url(#navy)" stroke="#0a3272"/>
+    </g>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="1800" height="640" fill="url(#sky)"/>
+    <rect width="1800" height="640" fill="url(#sun)" style="mix-blend-mode:screen"/>
+    <g id="stars" fill="#fff"></g>
+
+    <!-- jump path -->
+    <path d="M760 -10 C 930 10 1080 34 1196 96" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 13"/>
+
+    <g id="clouds-back"></g>
+
+    <!-- canopy + cursor -->
+    <g transform="translate(1345 182) rotate(7)">
+      <g stroke="#fff" stroke-opacity=".85" stroke-width="2" id="lines"></g>
+      <g id="canopy"></g>
+      <use href="#logo" transform="translate(0 168) rotate(-7) scale(42)"/>
+    </g>
+
+    <g id="clouds-mid"></g>
+
+    <!-- command bar -->
+    <g transform="translate(985 432)">
+      <rect width="690" height="104" rx="52" fill="#fff" filter="url(#drop)"/>
+      <use href="#logo" transform="translate(56 52) scale(27)"/>
+      <text class="ui" x="104" y="62" fill="#10182b">Send the photo to #design</text>
+      <g fill="none" stroke="#5f6675" stroke-width="3.2" stroke-linecap="round">
+        <path d="M498 44h28M498 61h28"/>
+        <circle cx="517" cy="44" r="4.6" fill="#fff"/><circle cx="506" cy="61" r="4.6" fill="#fff"/>
+      </g>
+      <g fill="none" stroke="#10182b" stroke-width="3.6" stroke-linecap="round">
+        <rect x="565" y="34" width="14" height="23" rx="7" fill="#10182b" stroke="none"/>
+        <path d="M559 49a13 13 0 0 0 26 0M572 62v7"/>
+      </g>
+      <circle cx="638" cy="52" r="36" fill="#0b0d12"/>
+      <path d="M638 66V39M626 51l12-12 12 12" fill="none" stroke="#fff" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <g id="clouds-front"></g>
+
+    <!-- wordmark -->
+    <g fill="#fff">
+      <text class="name" x="104" y="268">Open Skydive</text>
+      <text class="tag" x="112" y="354" opacity=".95">Tell your computer what to do. Watch it happen.</text>
+    </g>
+  </g>
+</svg>
+<script>
+  const NS = "http://www.w3.org/2000/svg";
+  const add = (id, tag, attrs) => {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    document.getElementById(id).append(e);
+    return e;
+  };
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+
+  for (let i = 0; i < 46; i++)
+    add("stars", "circle", { cx: rnd() * 1800, cy: rnd() ** 1.6 * 250, r: 0.8 + rnd() * 1.4, opacity: 0.25 + rnd() * 0.5 });
+
+  // Canopy: five gores, scalloped hem, suspension lines down to the orb.
+  const H = 132, edges = [-168, -104, -36, 36, 104, 168];
+  const arc = (x) => `A${Math.abs(x)} ${H} 0 0 `;
+  const gore = (a, b) =>
+    `M${a} 0${arc(a)}${a < 0 ? 1 : 0} 0 ${-H}${arc(b)}${b < 0 ? 0 : 1} ${b} 0Q${(a + b) / 2} -24 ${a} 0Z`;
+  for (let i = 0; i < 5; i++) {
+    add("canopy", "path", { d: gore(edges[i], edges[i + 1]), fill: i % 2 ? "#2f7bf3" : "#ffffff" });
+    add("canopy", "path", { d: gore(edges[i], edges[i + 1]), fill: "none", stroke: "#0a2463", "stroke-opacity": 0.08 });
+  }
+  add("canopy", "path", { d: `M-168 0A168 ${H} 0 0 1 168 0` + [4, 3, 2, 1, 0].map((i) => `Q${(edges[i] + edges[i + 1]) / 2} -24 ${edges[i]} 0`).join(""), fill: "url(#shade)" });
+  for (const x of edges) add("lines", "line", { x1: x, y1: 0, x2: x * 0.09, y2: 130 });
+
+  // Clouds: overlapping puffs sharing one vertical gradient per layer.
+  const layer = (id, n, { y, amp, r, top, bottom, opacity = 1, skip = () => false }) => {
+    const g = add(id, "g", { opacity });
+    const grad = `${id}-${n}`;
+    g.innerHTML = `<linearGradient id="${grad}" gradientUnits="userSpaceOnUse" x1="0" y1="${y - r * 1.2}" x2="0" y2="${y + r * 1.5}">
+      <stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient>
+      <rect x="0" y="${y + r * 0.45}" width="1800" height="640" fill="url(#${grad})"/>`;
+    for (let x = -r; x < 1800 + r; x += r * 0.62) {
+      if (skip(x)) continue;
+      const c = document.createElementNS(NS, "circle");
+      c.setAttribute("cx", x);
+      c.setAttribute("cy", y + r * 0.5 - amp * (0.5 + 0.5 * Math.sin(x / 190 + n * 2)) - rnd() * r * 0.35);
+      c.setAttribute("r", r * (0.6 + rnd() * 0.5));
+      c.setAttribute("fill", `url(#${grad})`);
+      g.append(c);
+    }
+  };
+  layer("clouds-back", 1, { y: 500, amp: 46, r: 74, top: "#d8ecff", bottom: "#8cc3fa", opacity: 0.55 });
+  layer("clouds-mid", 2, { y: 548, amp: 40, r: 66, top: "#f4faff", bottom: "#a8d2fb", opacity: 0.8 });
+  layer("clouds-front", 3, { y: 612, amp: 26, r: 56, top: "#ffffff", bottom: "#cfe6fd" });
+</script>
+</html>

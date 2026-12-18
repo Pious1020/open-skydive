@@ -1,0 +1,47 @@
+[package]
+name = "open-skydive"
+version = "0.1.0"
+edition = "2024"
+description = "Open-source, real-time computer-use agent: turns words into actions on your desktop, with any model."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Rikinshah787/open-skydive"
+readme = "README.md"
+keywords = ["agent", "computer-use", "automation", "llm", "desktop"]
+categories = ["gui", "accessibility"]
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+chrono = "0.4.46"
+cpal = "0.18.2"
+crossbeam-channel = "0.5.17"
+device_query = "4.0.1"
+dirs = "7.0.0"
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+egui = "0.38"
+enigo = "0.6.1"
+env_logger = "0.11.13"
+hound = "3.5.1"
+image = "0.25.10"
+log = "0.4.35"
+parking_lot = "0.13.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls", "multipart"] }
+serde = { version = "1.0.230", features = ["derive"] }
+percent-encoding = "2.3"
+serde_json = "1.0.157"
+toml = "1.2.3"
+tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
+xcap = "0.10.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognizer", "SFSpeechRecognitionRequest", "SFSpeechRecognitionTask", "SFSpeechRecognitionResult", "SFTranscription", "SFSpeechRecognitionTaskHint"] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioBuffer", "AVAudioFormat", "AVAudioTypes"] }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSGeometry", "NSBundle", "NSDictionary", "NSError", "NSOperation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow", "NSScreen", "NSGraphics", "NSWorkspace", "NSRunningApplication"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
