@@ -1,0 +1,7 @@
+# Live calls with DeepSeek-V4.1 on your own Mac (see skyfast/README.md).
+# Needs the SSH tunnel to the model host: ports 18080 (llama-server) and 18081 (skylive).
+[realtime]
+enabled = true
+provider = "local"
+url = "http://127.0.0.1:18081"
+# tts_url = "http://127.0.0.1:18090"   # optional neural voice (skyfast/server/caramel_tts.py)
