@@ -16,6 +16,8 @@ const DOUBLE_ESC: Duration = Duration::from_millis(600);
 /// Movement beyond this many points from where the agent left the cursor
 /// counts as the user taking over.
 const TAKEOVER_DISTANCE: i32 = 8;
+/// Live calls: pointer travel (points, within a second) that counts as the user taking over.
+const LIVE_TAKEOVER_TRAVEL: i32 = 60;
 /// After our own input, how long the pointer may still be moving because of it.
 const SETTLE: Duration = Duration::from_millis(120);
 
@@ -104,17 +106,32 @@ pub fn start(shared: Arc<Shared>) {
 }
 
 fn run(shared: Arc<Shared>) {
-    let Some(dev) = DeviceState::checked_new() else {
-        shared.notice(
-            "Accessibility permission is missing: takeover detection, double-Esc and the hotkey \
-             are off. Enable it in System Settings → Privacy & Security → Accessibility, then restart.",
-        );
-        return;
+    // Permission granted after launch takes effect without a restart: keep checking.
+    let mut told = false;
+    let dev = loop {
+        if let Some(dev) = DeviceState::checked_new() {
+            if told {
+                log::info!("input watcher: Accessibility granted, hotkey and double-Esc are on");
+            }
+            break dev;
+        }
+        if !told {
+            told = true;
+            shared.notice(
+                "Accessibility permission is missing: takeover detection, double-Esc and the hotkey \
+                 are off until it is on. Enable it in System Settings → Privacy & Security → Accessibility.",
+            );
+        }
+        std::thread::sleep(Duration::from_secs(2));
     };
     let mut last_keys: Vec<Keycode> = Vec::new();
     let mut last_esc: Option<Instant> = None;
     let mut last_mouse = dev.get_mouse().coords;
     let mut hotkey_down = false;
+    let mut last_override: Option<Instant> = None;
+    // the user's pointer travel in the current second (live-call takeover)
+    let mut travel = 0i32;
+    let mut travel_since = Instant::now();
 
     let mut last_busy: Option<Instant> = None;
     let mut last_seq = shared.agent_input_seq.load(Ordering::SeqCst);
@@ -194,6 +211,31 @@ fn run(shared: Arc<Shared>) {
                 shared.set_status(Status::Paused);
             }
         }
+        // In a live call, the user's own mouse or keys after the agent acted
+        // cut the model's current step short (the model is told and waits).
+        if running && acted && live && !busy && !settling && !demo {
+            let (ax, ay) = shared.agent_pos();
+            let far = (mouse.coords.0 - ax).abs() > TAKEOVER_DISTANCE || (mouse.coords.1 - ay).abs() > TAKEOVER_DISTANCE;
+            // a nudge of the trackpad is not a takeover: real use moves the pointer a fair way
+            if travel_since.elapsed() > Duration::from_secs(1) {
+                travel = 0;
+                travel_since = Instant::now();
+            }
+            if moved {
+                travel += (mouse.coords.0 - last_mouse.0).abs() + (mouse.coords.1 - last_mouse.1).abs();
+            }
+            let new_key = keys.iter().any(|k| !last_keys.contains(k) && !is_modifier(k) && *k != Keycode::Escape);
+            // typing into Open Skydive itself is how the user steers, not a takeover
+            let typed_elsewhere = new_key && crate::apps::front().is_none_or(|f| !crate::apps::same_app(&f, "Open Skydive"));
+            if ((moved && far && travel > LIVE_TAKEOVER_TRAVEL) || (user_click && far) || typed_elsewhere)
+                && last_override.is_none_or(|t: Instant| t.elapsed() > Duration::from_secs(1))
+            {
+                log::info!("live: user input at {:?}: overriding the model", mouse.coords);
+                last_override = Some(Instant::now());
+                shared.live_override.store(true, Ordering::SeqCst);
+                shared.set_agent_pos(mouse.coords.0, mouse.coords.1);
+            }
+        }
         if settling {
             // Our own motion: keep the reference point in sync.
             shared.set_agent_pos(mouse.coords.0, mouse.coords.1);
@@ -201,6 +243,11 @@ fn run(shared: Arc<Shared>) {
         last_mouse = mouse.coords;
         last_keys = keys;
     }
+}
+
+fn is_modifier(k: &Keycode) -> bool {
+    use Keycode::*;
+    matches!(k, LControl | RControl | LShift | RShift | LAlt | RAlt | Command | RCommand | LOption | ROption | LMeta | RMeta | CapsLock)
 }
 
 #[cfg(test)]

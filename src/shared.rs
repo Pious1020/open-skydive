@@ -162,6 +162,9 @@ pub struct Shared {
     pub stop: AtomicBool,
     /// The user took the mouse.
     pub takeover: AtomicBool,
+    /// Live call: the user used the mouse or keyboard after the agent acted
+    /// (consumed by the call, which tells the model).
+    pub live_override: AtomicBool,
     /// A chat-only reply (no computer use) is streaming.
     pub chatting: AtomicBool,
     /// Voice phrases go to chat mode (started from the chat window with
@@ -213,6 +216,7 @@ impl Shared {
             running: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             takeover: AtomicBool::new(false),
+            live_override: AtomicBool::new(false),
             chatting: AtomicBool::new(false),
             voice_to_chat: AtomicBool::new(false),
             voice_paused: AtomicBool::new(false),
