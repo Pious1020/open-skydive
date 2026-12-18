@@ -33,6 +33,7 @@ import argparse
 import http.client
 import json
 import logging
+import os
 import threading
 import time
 import uuid
@@ -239,6 +240,12 @@ done   ::= "DONE" (" " text)?
 # it randomises at start-up and reports in /props.
 SYS, USER, ASSIST, EOS = "<｜System｜>", "<｜User｜>", "<｜Assistant｜></think>", "<｜end▁of▁sentence｜>"
 ASSIST_THINK = "<｜Assistant｜><think>"
+
+
+def plain(text):
+    """Text from the client (window titles, control names off a web page) as plain words: no
+    chat-template markers, so a page cannot forge a turn or close the model's thinking."""
+    return text.replace("<｜", "<|").replace("｜>", "|>").replace("<think>", "<think >").replace("</think>", "</think >")
 # Compaction: past this many screenshots, keep only the newest few and the recent ticks. It
 # changes the prompt once (one re-prefill); otherwise the prompt only grows at the end.
 TICK_MAX_FRAMES = 30
@@ -282,9 +289,9 @@ class TickSession:
             if t["jpeg"]:
                 parts.append(self.marker + "\n")
                 media.append(t["jpeg"])
-            parts.append(t["header"])
+            parts.append(plain(t["header"]))
             if t["jpeg"] and t.get("elements"):
-                parts.append("\nelements: " + t["elements"])
+                parts.append("\nelements: " + plain(t["elements"]))
             if t.get("think") is not None:
                 parts.append(ASSIST_THINK + t["think"])
                 if t["line"] is not None or t.get("thought"):
@@ -295,6 +302,10 @@ class TickSession:
                 parts.append(t["line"] + EOS)
         return "".join(parts), media
 
+
+# SKYLIVE_LOG_ELEMENTS=1: append each tick's on-screen control names to elements.log (debugging;
+# they can hold whatever is on screen, so it is off by default)
+LOG_ELEMENTS = os.environ.get("SKYLIVE_LOG_ELEMENTS") == "1"
 
 TICK_SESSIONS = {}
 TICK_SESSIONS_KEPT = 4
@@ -309,6 +320,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):  # noqa: A002 (base class name)
         log.debug(format, *args)
+
+    def from_browser(self):
+        """A request a web page made (it carries an Origin, or is not JSON). The client never
+        sends those; refusing them keeps a page in a local browser from driving a session."""
+        if self.headers.get("Origin") is not None:
+            return True
+        return self.command == "POST" and not self.headers.get("Content-Type", "").startswith("application/json")
 
     def body(self):
         n = int(self.headers.get("Content-Length", "0"))
@@ -330,7 +348,7 @@ class Handler(BaseHTTPRequestHandler):
             s.ticks.append({"header": b.get("header", ""), "jpeg": b.get("jpeg"), "line": None, "n": b.get("n"),
                             "elements": b.get("elements") if b.get("jpeg") else None,
                             "think": "" if b.get("think") else None})
-            if b.get("jpeg") and b.get("elements"):
+            if b.get("jpeg") and b.get("elements") and LOG_ELEMENTS:
                 with open("elements.log", "a") as f:
                     f.write(f"{time.strftime('%H:%M:%S')} {s.id} n={b.get('n')} {b['elements']}\n")
             compacted = s.compact()
@@ -413,6 +431,8 @@ class Handler(BaseHTTPRequestHandler):
                 s.ticks.pop()
 
     def do_POST(self):
+        if self.from_browser():
+            return self.reply_json(403, {"error": "browser requests are refused"})
         path = self.path.rstrip("/")
         if path == "/session":
             b = self.body()
@@ -474,6 +494,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply_json(404, {"error": "not found"})
 
     def do_DELETE(self):
+        if self.from_browser():
+            return self.reply_json(403, {"error": "browser requests are refused"})
         sid = self.path.rstrip("/").split("/")[-1]
         with SESSIONS_LOCK:
             SESSIONS.pop(sid, None)

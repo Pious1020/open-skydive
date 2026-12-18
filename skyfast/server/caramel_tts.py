@@ -33,6 +33,8 @@ log = logging.getLogger("caramel_tts")
 ENGINE = None
 JOBS = queue.Queue()  # callables run on the model thread
 VOICES = ("caramel-2-female", "caramel-2-male")
+MAX_INPUT = 4000  # characters of text per request
+MAX_BODY = 64 * 1024
 RATE = 48000
 
 
@@ -112,7 +114,12 @@ class Handler(BaseHTTPRequestHandler):
             self.fail(404, "not found")
 
     def do_POST(self):
+        # a web page in a local browser could otherwise make the laptop talk (or keep the GPU busy)
+        if self.headers.get("Origin") is not None:
+            return self.fail(403, "browser requests are refused")
         path = self.path.rstrip("/")
+        if int(self.headers.get("Content-Length", "0")) > MAX_BODY:
+            return self.fail(413, "request too large")
         try:
             b = self.body()
         except (ValueError, json.JSONDecodeError):
@@ -120,6 +127,8 @@ class Handler(BaseHTTPRequestHandler):
         text = (b.get("input") or "").strip()
         if not text:
             return self.fail(400, "no input text")
+        if len(text) > MAX_INPUT:
+            return self.fail(400, f"input longer than {MAX_INPUT} characters")
         voice = pick_voice(b.get("voice"))
         if path == "/v1/audio/speech":
             return self.speech(text, voice, (b.get("response_format") or "wav").lower(), b)
@@ -133,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
             out = Path(d) / "speech.wav"
             try:
                 on_model_thread(lambda: ENGINE.generate(text, voice=voice, style=b.get("style", "normal"),
-                                                        output=out, best_of=int(b.get("best_of", 1))))
+                                                        output=out, best_of=min(max(int(b.get("best_of", 1)), 1), 4)))
             except Exception as e:  # noqa: BLE001 (reported to the client)
                 log.exception("speech failed")
                 return self.fail(500, str(e))

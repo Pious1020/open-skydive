@@ -3,6 +3,7 @@ import base64
 import json
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 
@@ -12,10 +13,11 @@ ASK = sys.argv[2] if len(sys.argv) > 2 else "Click the model picker at the top o
 WIDTH = int(sys.argv[3]) if len(sys.argv) > 3 else 1280
 THINK = len(sys.argv) > 4 and sys.argv[4] == "think"
 
+FRAME = tempfile.mkdtemp(prefix="skyfast-") + "/frame.jpg"  # private dir, not a fixed /tmp name
 # Scale like a live frame and encode as JPEG with the built-in macOS tool.
 subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "70", "--resampleWidth", str(WIDTH),
-                IMG, "--out", "/tmp/skyfast_frame.jpg"], check=True, capture_output=True)
-b64 = base64.b64encode(open("/tmp/skyfast_frame.jpg", "rb").read()).decode()
+                IMG, "--out", FRAME], check=True, capture_output=True)
+b64 = base64.b64encode(open(FRAME, "rb").read()).decode()
 
 tools = [
     {"type": "function", "function": {

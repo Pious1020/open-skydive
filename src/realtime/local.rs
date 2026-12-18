@@ -124,6 +124,15 @@ pub fn forget_session() {
 fn host_port(url: &str) -> Result<String> {
     let rest = url.strip_prefix("http://").ok_or_else(|| anyhow!("the local model URL must start with http:// ({url})"))?;
     let hp = rest.split('/').next().unwrap_or(rest);
+    // Frames, speech and tool results go out unencrypted: meant for loopback, with an SSH
+    // tunnel (or another encrypted link) carrying them to the model host.
+    let host = hp.rsplit_once(':').map_or(hp, |(h, _)| h);
+    if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            log::warn!("local: {host} is not this Mac; screenshots and speech go to it unencrypted. Use an SSH tunnel to 127.0.0.1 unless the link itself is encrypted.")
+        });
+    }
     Ok(if hp.contains(':') { hp.to_string() } else { format!("{hp}:80") })
 }
 

@@ -137,6 +137,12 @@ Or pick **Local** in Settings › Live. Start a call with the mic button or `ope
 
 ## Notes
 
+- skylive and caramel_tts listen on 127.0.0.1 and speak plain HTTP; the SSH tunnel is the
+  encryption. Don't expose them on a network interface. Both refuse requests that come from a
+  web page (an `Origin` header, or for skylive a body that is not JSON), so a page open in a
+  browser on either machine cannot drive a session.
+- skylive strips chat-template markers (`<｜User｜>`, `</think>`) from window titles and
+  on-screen control names, so text on a web page cannot forge a turn.
 - Frames go out at 800 px wide, JPEG quality 50, because a home uplink can be ~150 KB/s.
   `skylive` keeps every frame server-side, so each is sent once.
 - Typed sessions resume the last skylive session if it closed less than 30 minutes ago.
