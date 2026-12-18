@@ -22,6 +22,11 @@ Talk or type. It sees your screen, moves the mouse, clicks, types, talks back, a
 
 </div>
 
+> **About this fork.** This repository builds on [Rikinshah787/open-skydive](https://github.com/Rikinshah787/open-skydive) (MIT OR Apache-2.0) and keeps its full history. It adds:
+>
+> - a `local` live-call provider ([`src/realtime/local.rs`](src/realtime/local.rs)) that talks to a model on your own hardware instead of Gemini Live or OpenAI Realtime;
+> - [`skyfast/`](skyfast/README.md): the model-host side. A llama.cpp patch with a fused Metal kernel for DeepSeek-V4 hyper-connections, a dense-layer requant of DeepSeek-V4.1-Flash-1017, the `skylive` session server, launchd agents and benchmarks. About 99 tok/s on JSON actions on an M5 Ultra.
+
 ## What it does
 
 1. **You ask.** Say it out loud or type it: *“send the edited photo to the design channel”*.
@@ -133,6 +138,7 @@ To configure by file, start from an example:
 | [`lmstudio-vllm.toml`](examples/lmstudio-vllm.toml) | LM Studio, vLLM or llama.cpp server |
 | [`hermes-with-eyes.toml`](examples/hermes-with-eyes.toml) | Text-only Hermes model paired with a vision model |
 | [`local-whisper.toml`](examples/local-whisper.toml) | Voice through Groq or a local Whisper server |
+| [`local-deepseek.toml`](examples/local-deepseek.toml) | Live calls with DeepSeek-V4.1 on your own Mac, through [skyfast](skyfast/README.md) |
 
 To try a model without editing files:
 
@@ -145,14 +151,14 @@ cargo run --release
 
 ## Live calls
 
-*Experimental.* A live call is like a video call with your computer: you talk, it watches your screen, answers out loud and acts while it talks. It needs a Gemini or OpenAI API key.
+*Experimental.* A live call is like a video call with your computer: you talk, it watches your screen, answers out loud and acts while it talks. It needs a Gemini or OpenAI API key, or your own hardware: the `local` provider runs DeepSeek-V4.1 through llama.cpp on a big Mac (see [skyfast/README.md](skyfast/README.md)).
 
 Turn it on in **Settings → Live**, or in the config file:
 
 ```toml
 [realtime]
 enabled = true
-provider = "gemini"         # gemini | openai
+provider = "gemini"         # gemini | openai | local
 # model = "gemini-4-live"   # defaults per provider
 # api_key_env = "GEMINI_API_KEY"   # or api_key_file = "~/.config/open-skydive/gemini.key"
 # language = "en-US"
