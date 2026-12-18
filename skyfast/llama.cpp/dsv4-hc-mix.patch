@@ -1,0 +1,761 @@
+diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
+index fd988ce17..20ed072f1 100644
+--- a/ggml/include/ggml.h
++++ b/ggml/include/ggml.h
+@@ -2568,6 +2568,30 @@ extern "C" {
+             float                 eps,
+             int32_t               n_iter);
+ 
++    // all three hyper-connection mixes in one op: a planar [24*n_tokens] result holding
++    // pre = sigmoid(m[0:4]*scale[0] + base[0:4]) + eps            at [0,        4*n_tokens)
++    // post = 2*sigmoid(m[4:8]*scale[1] + base[4:8])               at [4*n_tokens, 8*n_tokens)
++    // comb = sinkhorn(m[8:24]*scale[2] + base[8:24]) as [4,4,n]   at [8*n_tokens, 24*n_tokens)
++    GGML_API struct ggml_tensor * ggml_dsv4_hc_mix(
++            struct ggml_context * ctx,
++            struct ggml_tensor  * mixes,
++            struct ggml_tensor  * scale,
++            struct ggml_tensor  * base,
++            float                 eps,
++            int32_t               n_iter);
++
++    // ggml_dsv4_hc_mix(hc_fn @ rms_norm(x)) in one op: x [K, n_tokens], hc_fn [K, 24] (both F32).
++    // the result holds the same planar [24*n_tokens] mixes, followed by split-K scratch.
++    #define GGML_DSV4_HC_MIX_X_SLICES 64
++    GGML_API struct ggml_tensor * ggml_dsv4_hc_mix_x(
++            struct ggml_context * ctx,
++            struct ggml_tensor  * x,
++            struct ggml_tensor  * hc_fn,
++            struct ggml_tensor  * scale,
++            struct ggml_tensor  * base,
++            float                 rms_eps,
++            float                 eps,
++            int32_t               n_iter);
+     // hc_pre: x [n_embd, hc, n_tokens], weights [hc, n_tokens] -> [n_embd, n_tokens]
+     //   result[i, t] = sum_h x[i, h, t]*weights[h, t]
+     //
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index 44135fa2b..f4a1c8b1c 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -11620,9 +11620,98 @@ static void ggml_dsv4_hc_comb_norm_rows(float * comb, float eps) {
+     }
+ }
+ 
++static void ggml_compute_forward_dsv4_hc_mix_x_f32(
++        const ggml_compute_params * params,
++        ggml_tensor * dst) {
++    const ggml_tensor * x     = dst->src[0];
++    const ggml_tensor * scale = dst->src[1];
++    const ggml_tensor * base  = dst->src[2];
++    const ggml_tensor * w     = dst->src[3];
++    constexpr int64_t hc = 4;
++    const int64_t K = x->ne[0];
++    const int64_t n_tokens = x->ne[1];
++    const float eps     = ggml_get_op_params_f32(dst, 0);
++    const int32_t n_iter = ggml_get_op_params_i32(dst, 1);
++    const float rms_eps = ggml_get_op_params_f32(dst, 3);
++    const float * s = (const float *) scale->data;
++    const size_t nbs0 = scale->nb[0];
++    const float s_pre  = *(const float *) ((const char *) s + 0*nbs0);
++    const float s_post = *(const float *) ((const char *) s + 1*nbs0);
++    const float s_comb = *(const float *) ((const char *) s + 2*nbs0);
++    const float * b = (const float *) base->data;
++    float * out = (float *) dst->data;
++    const int ith = params->ith;
++    const int nth = params->nth;
++    for (int64_t it = ith; it < n_tokens; it += nth) {
++        const float * xv = (const float *) ((const char *) x->data + it*x->nb[1]);
++        // same split-K layout as the Metal kernels: per slice, 24 dots and the sum of squares
++        const int64_t n_slices = GGML_DSV4_HC_MIX_X_SLICES;
++        const int64_t len = K/n_slices;
++        float * part = out + 24*n_tokens + it*n_slices*25;
++        double tot[25] = {0};
++        for (int64_t p = 0; p < n_slices; ++p) {
++            double ss = 0.0;
++            for (int64_t k = p*len; k < (p + 1)*len; ++k) {
++                ss += (double) xv[k]*xv[k];
++            }
++            part[p*25 + 24] = (float) ss;
++            tot[24] += (float) ss;
++            for (int64_t j = 0; j < 24; ++j) {
++                const float * wj = (const float *) ((const char *) w->data + j*w->nb[1]);
++                double acc = 0.0;
++                for (int64_t k = p*len; k < (p + 1)*len; ++k) {
++                    acc += (double) wj[k]*xv[k];
++                }
++                part[p*25 + j] = (float) acc;
++                tot[j] += (float) acc;
++            }
++        }
++        const float r = 1.0f/sqrtf((float) (tot[24]/K) + rms_eps);
++        float m[24];
++        for (int64_t j = 0; j < 24; ++j) {
++            m[j] = (float) tot[j]*r;
++        }
++        for (int64_t i = 0; i < hc; ++i) {
++            out[hc*it + i]              = 1.0f/(1.0f + expf(-(m[i]*s_pre + b[i]))) + eps;
++            out[hc*(n_tokens + it) + i] = 2.0f/(1.0f + expf(-(m[hc + i]*s_post + b[hc + i])));
++        }
++        float comb[hc*hc];
++        for (int64_t isrc = 0; isrc < hc; ++isrc) {
++            float mx = -INFINITY;
++            for (int64_t idst = 0; idst < hc; ++idst) {
++                const int64_t idx = idst + hc*isrc;
++                comb[idx] = m[2*hc + idx]*s_comb + b[2*hc + idx];
++                mx = MAX(mx, comb[idx]);
++            }
++            float sum = 0.0f;
++            for (int64_t idst = 0; idst < hc; ++idst) {
++                const int64_t idx = idst + hc*isrc;
++                comb[idx] = expf(comb[idx] - mx);
++                sum += comb[idx];
++            }
++            for (int64_t idst = 0; idst < hc; ++idst) {
++                const int64_t idx = idst + hc*isrc;
++                comb[idx] = comb[idx]/sum + eps;
++            }
++        }
++        ggml_dsv4_hc_comb_norm_cols(comb, eps);
++        for (int32_t i = 1; i < n_iter; ++i) {
++            ggml_dsv4_hc_comb_norm_rows(comb, eps);
++            ggml_dsv4_hc_comb_norm_cols(comb, eps);
++        }
++        for (int64_t idx = 0; idx < hc*hc; ++idx) {
++            out[2*hc*n_tokens + hc*hc*it + idx] = comb[idx];
++        }
++    }
++}
++
+ static void ggml_compute_forward_dsv4_hc_comb_f32(
+         const ggml_compute_params * params,
+         ggml_tensor * dst) {
++    if (ggml_get_op_params_i32(dst, 2) == 2) {
++        ggml_compute_forward_dsv4_hc_mix_x_f32(params, dst);
++        return;
++    }
+     const ggml_tensor * mixes = dst->src[0];
+     const ggml_tensor * scale = dst->src[1];
+     const ggml_tensor * base  = dst->src[2];
+@@ -11637,11 +11726,15 @@ static void ggml_compute_forward_dsv4_hc_comb_f32(
+     constexpr int64_t hc_mix_dim = (2 + hc)*hc;
+ 
+     const int64_t n_tokens = mixes->ne[1];
+-
++    const bool mix_all = ggml_get_op_params_i32(dst, 2) == 1;
+     GGML_ASSERT(mixes->ne[0] == hc_mix_dim);
+-    GGML_ASSERT(dst->ne[0] == hc);
+-    GGML_ASSERT(dst->ne[1] == hc);
+-    GGML_ASSERT(dst->ne[2] == n_tokens);
++    if (mix_all) {
++        GGML_ASSERT(ggml_nelements(dst) == hc_mix_dim*n_tokens && ggml_is_contiguous(dst));
++    } else {
++        GGML_ASSERT(dst->ne[0] == hc);
++        GGML_ASSERT(dst->ne[1] == hc);
++        GGML_ASSERT(dst->ne[2] == n_tokens);
++    }
+     GGML_ASSERT(scale->ne[0] >= 3);
+     GGML_ASSERT(base->ne[0] == hc_mix_dim);
+ 
+@@ -11698,6 +11791,23 @@ static void ggml_compute_forward_dsv4_hc_comb_f32(
+             ggml_dsv4_hc_comb_norm_cols(comb, eps);
+         }
+ 
++        if (mix_all) {
++            float * out = (float *) dst->data;
++            const float scale_pre  = *(const float *) ((const char *) scale->data + 0*nbs0);
++            const float scale_post = *(const float *) ((const char *) scale->data + 1*nbs0);
++            for (int64_t i = 0; i < hc; ++i) {
++                const float mp = *(const float *) ((const char *) mixes->data + i*nbm0 + it*nbm1);
++                const float bp = *(const float *) ((const char *) base->data  + i*nbb0);
++                const float mq = *(const float *) ((const char *) mixes->data + (hc + i)*nbm0 + it*nbm1);
++                const float bq = *(const float *) ((const char *) base->data  + (hc + i)*nbb0);
++                out[hc*it + i]            = 1.0f/(1.0f + expf(-(mp*scale_pre + bp))) + eps;
++                out[hc*(n_tokens + it) + i] = 2.0f/(1.0f + expf(-(mq*scale_post + bq)));
++            }
++            for (int64_t idx = 0; idx < hc*hc; ++idx) {
++                out[2*hc*n_tokens + hc*hc*it + idx] = comb[idx];
++            }
++            continue;
++        }
+         for (int64_t isrc = 0; isrc < hc; ++isrc) {
+             for (int64_t idst = 0; idst < hc; ++idst) {
+                 const int64_t idx = idst + hc*isrc;
+diff --git a/ggml/src/ggml-metal/ggml-metal-context.m b/ggml/src/ggml-metal/ggml-metal-context.m
+index b35067724..abd66836c 100644
+--- a/ggml/src/ggml-metal/ggml-metal-context.m
++++ b/ggml/src/ggml-metal/ggml-metal-context.m
+@@ -566,6 +566,52 @@ enum ggml_status ggml_metal_graph_compute(ggml_metal_t ctx, struct ggml_cgraph *
+         // with one command buffer thread (the default), encode the graph in chunks and commit each chunk as soon as it
+         // is encoded, so the GPU runs a chunk while the next one is encoded. the path below lets the GPU wait while the
+         // last 90% of the nodes are encoded. the abort callback and the capture keep the path below
++        // GGML_METAL_PROFILE_OPS=<file>: run every fusable node group in its own command buffer, wait for it,
++        // and append the GPU execution time of the group to <file>. slow; for finding hot kernels only.
++        static FILE * prof_fp = NULL;
++        static int    prof_init = 0;
++        static long   prof_graph = 0;
++        if (!prof_init) {
++            prof_init = 1;
++            const char * prof_path = getenv("GGML_METAL_PROFILE_OPS");
++            if (prof_path) {
++                prof_fp = fopen(prof_path, "w");
++            }
++        }
++        if (prof_fp && ctx->abort_callback == NULL && !use_capture) {
++            prof_graph++;
++            for (int i0 = 0; i0 < gf->n_nodes; ) {
++                const int i1 = MIN(i0 + ggml_metal_fusion_max(gf, i0), gf->n_nodes);
++
++                id<MTLCommandBuffer> cmd_buf = [queue commandBuffer];
++
++                ggml_metal_op_t ctx_op = ggml_metal_op_init(ctx->dev, cmd_buf, gf, ctx->finfo, i0, i1,
++                        ctx->use_concurrency, false, ctx->debug_graph);
++                for (int idx = 0; idx < ggml_metal_op_n_nodes(ctx_op); ++idx) {
++                    const int res = ggml_metal_op_encode(ctx_op, idx);
++                    if (res == 0) {
++                        break;
++                    }
++                    idx += res - 1;
++                }
++                ggml_metal_op_free(ctx_op);
++
++                [cmd_buf commit];
++                [cmd_buf waitUntilCompleted];
++
++                const double us = (cmd_buf.GPUEndTime - cmd_buf.GPUStartTime)*1e6;
++                const struct ggml_tensor * t = gf->nodes[i0];
++                fprintf(prof_fp, "%ld\t%d\t%d\t%s\t%s\t%s\t%d\t%.3f\n",
++                        prof_graph, gf->n_nodes, i1 - i0, ggml_op_desc(t),
++                        t->src[0] ? ggml_type_name(t->src[0]->type) : "-", t->name, (int) t->ne[1], us);
++
++                i0 = i1;
++            }
++            fflush(prof_fp);
++            ctx->cmd_buf_last = nil;
++            return GGML_STATUS_SUCCESS;
++        }
++
+         if (n_cb == 1 && ctx->abort_callback == NULL && !use_capture) {
+             const int n_nodes_chunk = 256;
+ 
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
+index f6b1dee06..3d3efeb64 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.m
++++ b/ggml/src/ggml-metal/ggml-metal-device.m
+@@ -1983,6 +1983,14 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
+                     return false;
+             }
+         case GGML_OP_DSV4_HC_COMB:
++            if (ggml_get_op_params_i32(op, 2) == 2) {
++                return has_simdgroup_reduction &&
++                    op->src[3] && op->src[3]->type == GGML_TYPE_F32 &&
++                    op->src[0]->type == GGML_TYPE_F32 &&
++                    op->src[0]->ne[0] % (32*GGML_DSV4_HC_MIX_X_SLICES) == 0 &&
++                    ggml_is_contiguous_rows(op->src[0]) && ggml_is_contiguous_rows(op->src[3]) &&
++                    ggml_is_contiguous(op);
++            }
+             return has_simdgroup_reduction &&
+                 op->src[0]->type == GGML_TYPE_F32 &&
+                 op->src[1]->type == GGML_TYPE_F32 &&
+diff --git a/ggml/src/ggml-metal/ggml-metal-impl.h b/ggml/src/ggml-metal/ggml-metal-impl.h
+index 79c0c499f..d290dc5db 100644
+--- a/ggml/src/ggml-metal/ggml-metal-impl.h
++++ b/ggml/src/ggml-metal/ggml-metal-impl.h
+@@ -1398,8 +1398,22 @@ typedef struct {
+     uint64_t nb_d1;
+     uint64_t nb_d2;
+     float    eps;
++    int32_t  mix_all; // 1: planar [pre | post | comb] output (ggml_dsv4_hc_mix)
+ } ggml_metal_kargs_dsv4_hc_comb;
+ 
++typedef struct {
++    int32_t  n_tokens;
++    int32_t  n_iter;
++    int32_t  K;
++    int32_t  n_slices;
++    uint64_t nb_x1;
++    uint64_t nb_w1;
++    uint64_t nb_s0;
++    uint64_t nb_b0;
++    float    eps;
++    float    rms_eps;
++} ggml_metal_kargs_dsv4_hc_mix_x;
++
+ typedef struct {
+     int32_t  n_embd;
+     int32_t  n_tokens;
+diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+index 23405cfe7..64050b91d 100644
+--- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+@@ -1584,7 +1584,48 @@ int ggml_metal_op_dsv4_hc(ggml_metal_op_t ctx, int idx) {
+ 
+     switch (op->op) {
+         case GGML_OP_DSV4_HC_COMB:
+-            {
++            if (ggml_get_op_params_i32(op, 2) == 2) {
++                const ggml_tensor * x = op->src[0];
++                const ggml_tensor * w = op->src[3];
++                ggml_metal_kargs_dsv4_hc_mix_x args = {
++                    /*.n_tokens =*/ (int32_t) x->ne[1],
++                    /*.n_iter   =*/ ggml_get_op_params_i32(op, 1),
++                    /*.K        =*/ (int32_t) x->ne[0],
++                    /*.n_slices =*/ GGML_DSV4_HC_MIX_X_SLICES,
++                    /*.nb_x1    =*/ x->nb[1],
++                    /*.nb_w1    =*/ w->nb[1],
++                    /*.nb_s0    =*/ op->src[1]->nb[0],
++                    /*.nb_b0    =*/ op->src[2]->nb[0],
++                    /*.eps      =*/ ggml_get_op_params_f32(op, 0),
++                    /*.rms_eps  =*/ ggml_get_op_params_f32(op, 3),
++                };
++                auto get = [&](const char * name) {
++                    ggml_metal_pipeline_with_params p = ggml_metal_library_get_pipeline(ctx->lib, name);
++                    if (!p.pipeline) {
++                        p = ggml_metal_library_compile_pipeline(ctx->lib, name, name, nullptr);
++                    }
++                    return p;
++                };
++                // pass 1: one simdgroup per (K slice, token): 24 partial dots and a partial sum of squares
++                ggml_metal_encoder_set_pipeline(enc, get("kernel_dsv4_hc_mix_partial_f32"));
++                ggml_metal_encoder_set_bytes (enc, &args, sizeof(args), 0);
++                ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(x),          1);
++                ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(w),          2);
++                ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(op->src[1]), 3);
++                ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(op->src[2]), 4);
++                ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(op),         5);
++                ggml_metal_encoder_dispatch_threadgroups(enc, args.n_slices, args.n_tokens, 1, 32, 1, 1);
++                ggml_metal_encoder_memory_barrier(enc);
++                // pass 2: one simdgroup per token reduces the slices and finishes pre, post and comb
++                ggml_metal_encoder_set_pipeline(enc, get("kernel_dsv4_hc_mix_finish_f32"));
++                ggml_metal_encoder_set_bytes (enc, &args, sizeof(args), 0);
++                ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(x),          1);
++                ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(w),          2);
++                ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(op->src[1]), 3);
++                ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(op->src[2]), 4);
++                ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(op),         5);
++                ggml_metal_encoder_dispatch_threadgroups(enc, args.n_tokens, 1, 1, 32, 1, 1);
++            } else {
+                 const ggml_tensor * mixes = op->src[0];
+                 const ggml_tensor * scale = op->src[1];
+                 const ggml_tensor * base  = op->src[2];
+@@ -1594,8 +1635,9 @@ int ggml_metal_op_dsv4_hc(ggml_metal_op_t ctx, int idx) {
+                 GGML_ASSERT(base->type  == GGML_TYPE_F32);
+                 GGML_ASSERT(op->type    == GGML_TYPE_F32);
+                 GGML_ASSERT(mixes->ne[0] == 24);
+-                GGML_ASSERT(op->ne[0] == 4 && op->ne[1] == 4);
+-
++                const int32_t mix_all = ggml_get_op_params_i32(op, 2) == 1;
++                GGML_ASSERT(mix_all ? (ggml_nelements(op) == 24*mixes->ne[1] && ggml_is_contiguous(op))
++                                    : (op->ne[0] == 4 && op->ne[1] == 4));
+                 ggml_metal_kargs_dsv4_hc_comb args = {
+                     /*.n_tokens =*/ (int32_t) mixes->ne[1],
+                     /*.n_iter   =*/ ggml_get_op_params_i32(op, 1),
+@@ -1607,6 +1649,7 @@ int ggml_metal_op_dsv4_hc(ggml_metal_op_t ctx, int idx) {
+                     /*.nb_d1    =*/ op->nb[1],
+                     /*.nb_d2    =*/ op->nb[2],
+                     /*.eps      =*/ ggml_get_op_params_f32(op, 0),
++                    /*.mix_all  =*/ mix_all,
+                 };
+ 
+                 ggml_metal_encoder_set_bytes (enc, &args, sizeof(args), 0);
+@@ -1621,7 +1664,8 @@ int ggml_metal_op_dsv4_hc(ggml_metal_op_t ctx, int idx) {
+                 const int nsg = std::min(4, args.n_tokens);
+                 ggml_metal_encoder_dispatch_threadgroups(
+                         enc, (args.n_tokens + nsg - 1)/nsg, 1, 1, 32, nsg, 1);
+-            } break;
++            }
++            break;
+         case GGML_OP_DSV4_HC_PRE:
+             {
+                 const ggml_tensor * x       = op->src[0];
+diff --git a/ggml/src/ggml-metal/kernels/misc.metal b/ggml/src/ggml-metal/kernels/misc.metal
+index 8687a2261..fc1da2dcc 100644
+--- a/ggml/src/ggml-metal/kernels/misc.metal
++++ b/ggml/src/ggml-metal/kernels/misc.metal
+@@ -750,6 +750,26 @@ kernel void kernel_dsv4_hc_comb_f32(
+         v /= sum + args.eps;
+     }
+ 
++    if (args.mix_all) {
++        device float * out = (device float *) dst;
++        if (tiisg < hc*hc) {
++            out[2*hc*args.n_tokens + hc*hc*it + tiisg] = v;
++        } else if (tiisg < hc*hc + 2*hc) {
++            // lanes 16..19: pre, lanes 20..23: post
++            const ushort k = tiisg - hc*hc;
++            const float s = *(device const float *) (scale + (k < hc ? 0 : 1)*args.nb_s0);
++            const float a = *(device const float *) (mixes + k*args.nb_m0 + it*args.nb_m1)*s
++                          + *(device const float *) (base  + k*args.nb_b0);
++            const float g = 1.0f/(1.0f + exp(-a));
++            if (k < hc) {
++                out[hc*it + k] = g + args.eps;
++            } else {
++                out[hc*(args.n_tokens + it) + (k - hc)] = 2.0f*g;
++            }
++        }
++        return;
++    }
++
+     if (tiisg < hc*hc) {
+         const ushort idst = tiisg & 3;
+         const ushort isrc = tiisg >> 2;
+@@ -757,6 +777,127 @@ kernel void kernel_dsv4_hc_comb_f32(
+     }
+ }
+ 
++// split-K pass of ggml_dsv4_hc_mix_x: simdgroup (slice, token) writes 24 partial dots and a
++// partial sum of squares of x over its K slice to the scratch after the planar mixes
++kernel void kernel_dsv4_hc_mix_partial_f32(
++        constant ggml_metal_kargs_dsv4_hc_mix_x & args,
++        device const char * x,
++        device const char * w,
++        device const char * scale,
++        device const char * base,
++        device       char * dst,
++        uint3   tgpig[[threadgroup_position_in_grid]],
++        ushort  tiisg[[thread_index_in_simdgroup]]) {
++    const int p  = tgpig.x;
++    const int it = tgpig.y;
++    const int len = args.K/args.n_slices;
++    device const float * xv = (device const float *) (x + it*args.nb_x1) + p*len;
++
++    float acc[24];
++    for (short j = 0; j < 24; ++j) {
++        acc[j] = 0.0f;
++    }
++    float ss = 0.0f;
++    for (int k = tiisg; k < len; k += 32) {
++        const float xk = xv[k];
++        ss = fma(xk, xk, ss);
++        for (short j = 0; j < 24; ++j) {
++            acc[j] = fma(((device const float *) (w + j*args.nb_w1))[p*len + k], xk, acc[j]);
++        }
++    }
++
++    device float * part = (device float *) dst + 24*args.n_tokens + (it*args.n_slices + p)*25;
++    for (short j = 0; j < 24; ++j) {
++        const float v = simd_sum(acc[j]);
++        if (tiisg == 0) {
++            part[j] = v;
++        }
++    }
++    ss = simd_sum(ss);
++    if (tiisg == 0) {
++        part[24] = ss;
++    }
++}
++
++// final pass of ggml_dsv4_hc_mix_x: reduce the slices, scale by 1/rms, then pre, post and comb
++// exactly as kernel_dsv4_hc_comb_f32 does with mix_all
++kernel void kernel_dsv4_hc_mix_finish_f32(
++        constant ggml_metal_kargs_dsv4_hc_mix_x & args,
++        device const char * x,
++        device const char * w,
++        device const char * scale,
++        device const char * base,
++        device       char * dst,
++        uint3   tgpig[[threadgroup_position_in_grid]],
++        ushort  tiisg[[thread_index_in_simdgroup]]) {
++    constexpr ushort hc = 4;
++    const int it = tgpig.x;
++    device float * out = (device float *) dst;
++    device const float * part = out + 24*args.n_tokens + it*args.n_slices*25;
++
++    // all lanes read slices in parallel (independent loads), then one simd_sum per value
++    float acc[25];
++    for (short j = 0; j < 25; ++j) {
++        acc[j] = 0.0f;
++    }
++    for (int p = tiisg; p < args.n_slices; p += 32) {
++        for (short j = 0; j < 25; ++j) {
++            acc[j] += part[p*25 + j];
++        }
++    }
++    // lanes 0..15 take comb inputs 8..23, lanes 16..23 take pre/post inputs 0..7
++    const ushort src = tiisg < 16 ? 8 + tiisg : (tiisg < 24 ? tiisg - 16 : 0);
++    float picked = 0.0f;
++    for (short j = 0; j < 24; ++j) {
++        const float t = simd_sum(acc[j]);
++        picked = j == src ? t : picked;
++    }
++    const float r = rsqrt(simd_sum(acc[24])/args.K + args.rms_eps);
++    const float mv = picked*r;
++
++    const float scale_comb = *(device const float *) (scale + 2*args.nb_s0);
++    float v = 0.0f;
++    if (tiisg < hc*hc) {
++        v = mv*scale_comb + *(device const float *) (base + (2*hc + tiisg)*args.nb_b0);
++    }
++
++    float vmax = max(v, simd_shuffle_xor(v, 1));
++    vmax = max(vmax, simd_shuffle_xor(vmax, 2));
++    v = exp(v - vmax);
++
++    float sum = v + simd_shuffle_xor(v, 1);
++    sum += simd_shuffle_xor(sum, 2);
++    v = v/sum + args.eps;
++
++    sum = v + simd_shuffle_xor(v, 4);
++    sum += simd_shuffle_xor(sum, 8);
++    v /= sum + args.eps;
++
++    for (int i = 1; i < args.n_iter; ++i) {
++        sum = v + simd_shuffle_xor(v, 1);
++        sum += simd_shuffle_xor(sum, 2);
++        v /= sum + args.eps;
++
++        sum = v + simd_shuffle_xor(v, 4);
++        sum += simd_shuffle_xor(sum, 8);
++        v /= sum + args.eps;
++    }
++
++    if (tiisg < hc*hc) {
++        out[2*hc*args.n_tokens + hc*hc*it + tiisg] = v;
++    } else if (tiisg < hc*hc + 2*hc) {
++        const ushort k = tiisg - hc*hc;
++        const float s = *(device const float *) (scale + (k < hc ? 0 : 1)*args.nb_s0);
++        const float a = mv*s + *(device const float *) (base + k*args.nb_b0);
++        const float g = 1.0f/(1.0f + exp(-a));
++        if (k < hc) {
++            out[hc*it + k] = g + args.eps;
++        } else {
++            out[hc*(args.n_tokens + it) + (k - hc)] = 2.0f*g;
++        }
++    }
++}
++
+ kernel void kernel_dsv4_hc_pre_f32(
+         constant ggml_metal_kargs_dsv4_hc_pre & args,
+         device const char * x,
+diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
+index 741da34e4..23b5864af 100644
+--- a/ggml/src/ggml.c
++++ b/ggml/src/ggml.c
+@@ -6755,18 +6755,66 @@ struct ggml_tensor * ggml_dsv4_hc_comb(
+     GGML_ASSERT(base->ne[3] == 1);
+ 
+     struct ggml_tensor * result = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, hc, hc, n_tokens);
+-
+     ggml_set_op_params_f32(result, 0, eps);
+     ggml_set_op_params_i32(result, 1, n_iter);
+-
++    ggml_set_op_params_i32(result, 2, 0);
+     result->op     = GGML_OP_DSV4_HC_COMB;
+     result->src[0] = mixes;
+     result->src[1] = scale;
+     result->src[2] = base;
++    return result;
++}
+ 
++struct ggml_tensor * ggml_dsv4_hc_mix(
++        struct ggml_context * ctx,
++        struct ggml_tensor  * mixes,
++        struct ggml_tensor  * scale,
++        struct ggml_tensor  * base,
++        float                 eps,
++        int32_t               n_iter) {
++    // validates the inputs exactly like the comb op, then widens the result
++    struct ggml_tensor * comb = ggml_dsv4_hc_comb(ctx, mixes, scale, base, eps, n_iter);
++    struct ggml_tensor * result = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 24*mixes->ne[1]);
++    memcpy(result->op_params, comb->op_params, sizeof(result->op_params));
++    ggml_set_op_params_i32(result, 2, 1);
++    result->op     = GGML_OP_DSV4_HC_COMB;
++    result->src[0] = mixes;
++    result->src[1] = scale;
++    result->src[2] = base;
+     return result;
+ }
+ 
++struct ggml_tensor * ggml_dsv4_hc_mix_x(
++        struct ggml_context * ctx,
++        struct ggml_tensor  * x,
++        struct ggml_tensor  * hc_fn,
++        struct ggml_tensor  * scale,
++        struct ggml_tensor  * base,
++        float                 rms_eps,
++        float                 eps,
++        int32_t               n_iter) {
++    GGML_ASSERT(x->type == GGML_TYPE_F32 && hc_fn->type == GGML_TYPE_F32);
++    GGML_ASSERT(scale->type == GGML_TYPE_F32 && base->type == GGML_TYPE_F32);
++    GGML_ASSERT(n_iter > 0);
++    GGML_ASSERT(hc_fn->ne[1] == 24 && hc_fn->ne[0] == x->ne[0]);
++    GGML_ASSERT(x->ne[2] == 1 && x->ne[3] == 1 && hc_fn->ne[2] == 1 && hc_fn->ne[3] == 1);
++    GGML_ASSERT(x->nb[0] == sizeof(float) && hc_fn->nb[0] == sizeof(float));
++    GGML_ASSERT(scale->ne[0] >= 3 && base->ne[0] == 24);
++    const int64_t n_tokens = x->ne[1];
++    // mixes, then GGML_DSV4_HC_MIX_X_SLICES partial (24 dots + sum of squares) per token
++    struct ggml_tensor * result = ggml_new_tensor_1d(ctx, GGML_TYPE_F32,
++            24*n_tokens + GGML_DSV4_HC_MIX_X_SLICES*25*n_tokens);
++    ggml_set_op_params_f32(result, 0, eps);
++    ggml_set_op_params_i32(result, 1, n_iter);
++    ggml_set_op_params_i32(result, 2, 2);
++    ggml_set_op_params_f32(result, 3, rms_eps);
++    result->op     = GGML_OP_DSV4_HC_COMB;
++    result->src[0] = x;
++    result->src[1] = scale;
++    result->src[2] = base;
++    result->src[3] = hc_fn;
++    return result;
++}
+ // ggml_dsv4_hc_pre
+ 
+ static struct ggml_tensor * ggml_dsv4_hc_pre_impl(
+diff --git a/src/models/deepseek4.cpp b/src/models/deepseek4.cpp
+index 00cb596c1..4ef91faa5 100644
+--- a/src/models/deepseek4.cpp
++++ b/src/models/deepseek4.cpp
+@@ -367,12 +367,44 @@ llama_model_deepseek4::graph::build_hc_mixes(
+ 
+     GGML_ASSERT(hc == 4);
+     GGML_ASSERT(hc_fn->ne[1] == hc_mix_dim);
+-
+     ggml_tensor * flat = ggml_reshape_2d(ctx0, x, hc_dim, nt);
++    static const bool fused_mix_x = [] {
++        const char * e = getenv("LLAMA_DSV4_HC_MIX");
++        return e && atoi(e) == 1;
++    }();
++    // decode-size batches: norm, mix matvec and the mixes in one op (split-K)
++    if (fused_mix_x && cparams.fused_dsv4_hc_comb && nt <= 8 && hc_fn->type == GGML_TYPE_F32 &&
++            hc_dim % (32*GGML_DSV4_HC_MIX_X_SLICES) == 0 && ggml_is_contiguous_rows(flat)) {
++        ggml_tensor * all = ggml_dsv4_hc_mix_x(ctx0, flat, hc_fn, hc_scale, hc_base, norm_rms_eps,
++                hparams.dsv4_hc_eps, (int32_t) hparams.dsv4_hc_sinkhorn_iters);
++        res->add_fused_node({LLM_FUSED_OP_DSV4_HC_COMB, all, il});
++        ggml_tensor * pre  = ggml_view_2d(ctx0, all, hc, nt, hc*sizeof(float), 0);
++        ggml_tensor * post = ggml_view_2d(ctx0, all, hc, nt, hc*sizeof(float), hc*nt*sizeof(float));
++        ggml_tensor * comb = ggml_view_3d(ctx0, all, hc, hc, nt, hc*sizeof(float), hc*hc*sizeof(float), 2*hc*nt*sizeof(float));
++        cb(pre, "hc_pre", il);
++        cb(post, "hc_post", il);
++        cb(comb, "hc_comb", il);
++        return { pre, post, comb };
++    }
+     ggml_tensor * flat_norm = ggml_rms_norm(ctx0, flat, norm_rms_eps);
+     ggml_tensor * mixes = build_lora_mm(hc_fn, flat_norm);
+     cb(mixes, "hc_mixes", il);
+-
++    static const bool fused_mix = [] {
++        const char * e = getenv("LLAMA_DSV4_HC_MIX");
++        return e && atoi(e) == 1;
++    }();
++    if (fused_mix && cparams.fused_dsv4_hc_comb && mixes->ne[1] == nt && ggml_is_contiguous_rows(mixes)) {
++        ggml_tensor * all = ggml_dsv4_hc_mix(ctx0, mixes, hc_scale, hc_base, hparams.dsv4_hc_eps,
++                (int32_t) hparams.dsv4_hc_sinkhorn_iters);
++        res->add_fused_node({LLM_FUSED_OP_DSV4_HC_COMB, all, il});
++        ggml_tensor * pre  = ggml_view_2d(ctx0, all, hc, nt, hc*sizeof(float), 0);
++        ggml_tensor * post = ggml_view_2d(ctx0, all, hc, nt, hc*sizeof(float), hc*nt*sizeof(float));
++        ggml_tensor * comb = ggml_view_3d(ctx0, all, hc, hc, nt, hc*sizeof(float), hc*hc*sizeof(float), 2*hc*nt*sizeof(float));
++        cb(pre, "hc_pre", il);
++        cb(post, "hc_post", il);
++        cb(comb, "hc_comb", il);
++        return { pre, post, comb };
++    }
+     ggml_tensor * scale_pre  = dsv4_view_1d(ctx0, hc_scale, 1, 0);
+     ggml_tensor * scale_post = dsv4_view_1d(ctx0, hc_scale, 1, 1);
+ 
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 0d3c90730..0600abaa8 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -5418,6 +5418,7 @@ struct test_dsv4_hc_comb : public test_dsv4_hc {
+     const int64_t n_tokens;
+     const int32_t n_iter;
+     const float eps;
++    const bool mix_all;
+ 
+     std::string op_desc(ggml_tensor * t) override {
+         GGML_UNUSED(t);
+@@ -5425,12 +5426,11 @@ struct test_dsv4_hc_comb : public test_dsv4_hc {
+     }
+ 
+     std::string vars() override {
+-        return VARS_TO_STR3(n_tokens, n_iter, eps);
++        return VARS_TO_STR4(n_tokens, n_iter, eps, mix_all);
+     }
+ 
+-    test_dsv4_hc_comb(int64_t n_tokens = 17, int32_t n_iter = 4, float eps = 1e-6f)
+-        : n_tokens(n_tokens), n_iter(n_iter), eps(eps) {}
+-
++    test_dsv4_hc_comb(int64_t n_tokens = 17, int32_t n_iter = 4, float eps = 1e-6f, bool mix_all = false)
++        : n_tokens(n_tokens), n_iter(n_iter), eps(eps), mix_all(mix_all) {}
+     ggml_tensor * build_graph(ggml_context * ctx) override {
+         ggml_tensor * mixes = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, (2 + hc)*hc, n_tokens);
+         ggml_set_name(mixes, "mixes");
+@@ -5441,7 +5441,43 @@ struct test_dsv4_hc_comb : public test_dsv4_hc {
+         ggml_tensor * base = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, (2 + hc)*hc);
+         ggml_set_name(base, "base");
+ 
+-        out = ggml_dsv4_hc_comb(ctx, mixes, scale, base, eps, n_iter);
++        out = mix_all ? ggml_dsv4_hc_mix(ctx, mixes, scale, base, eps, n_iter)
++                      : ggml_dsv4_hc_comb(ctx, mixes, scale, base, eps, n_iter);
++        ggml_set_name(out, "out");
++        return out;
++    }
++};
++
++struct test_dsv4_hc_mix_x : public test_dsv4_hc {
++    const int64_t K;
++    const int64_t n_tokens;
++
++    std::string op_desc(ggml_tensor * t) override {
++        GGML_UNUSED(t);
++        return "DSV4_HC_COMB";
++    }
++
++    std::string vars() override {
++        return VARS_TO_STR2(K, n_tokens);
++    }
++
++    test_dsv4_hc_mix_x(int64_t K = 20480, int64_t n_tokens = 1) : K(K), n_tokens(n_tokens) {}
++
++    double max_nmse_err() override {
++        return 1e-6;
++    }
++
++    ggml_tensor * build_graph(ggml_context * ctx) override {
++        ggml_tensor * x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, K, n_tokens);
++        ggml_set_name(x, "x");
++        ggml_tensor * w = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, K, 24);
++        ggml_set_name(w, "w");
++        ggml_tensor * scale = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 3);
++        ggml_tensor * base = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 24);
++        ggml_tensor * all = ggml_dsv4_hc_mix_x(ctx, x, w, scale, base, 1e-6f, 1e-6f, 20);
++        // only the planar mixes are results; the rest is scratch
++        out = ggml_view_1d(ctx, all, 24*n_tokens, 0);
++        out = ggml_scale(ctx, out, 1.0f);
+         ggml_set_name(out, "out");
+         return out;
+     }
+@@ -13786,6 +13822,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+     test_cases.emplace_back(new test_dsv4_hc_comb(17, 4));
+     test_cases.emplace_back(new test_dsv4_hc_comb(257, 8));
+     test_cases.emplace_back(new test_dsv4_hc_comb(17, 20));
++    test_cases.emplace_back(new test_dsv4_hc_comb(1, 20, 1e-6f, true));
++    test_cases.emplace_back(new test_dsv4_hc_mix_x(20480, 1));
++    test_cases.emplace_back(new test_dsv4_hc_mix_x(20480, 3));
++    test_cases.emplace_back(new test_dsv4_hc_mix_x(20480, 8));
++    test_cases.emplace_back(new test_dsv4_hc_mix_x(2048, 6));
++    test_cases.emplace_back(new test_dsv4_hc_comb(17, 20, 1e-6f, true));
++    test_cases.emplace_back(new test_dsv4_hc_comb(257, 20, 1e-6f, true));
+     // production n_iter (DeepSeek-V4 uses 20) across batch sizes that cross
+     // subgroup and workgroup boundaries; 1 = single-token decode
+     for (int64_t n_tokens : {1, 256, 336, 512, 513, 1024, 2048}) {
+@@ -18339,6 +18382,21 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+     test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_F8_E4M3, GGML_TYPE_BF16, 128, 8, false, 768, 64, 2048));
+     test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_F8_E4M3, GGML_TYPE_F32, 128, 8, false, 768, 64, 2048));
+     test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_F8_E4M3, GGML_TYPE_F32, 128, 8, false, 768, 512, 2048));
++    // DeepSeek-V4.1-Flash decode shapes (384 experts, 6 used, hidden 5120, expert ffn 2304), batch 1
++    for (ggml_type type_a : {GGML_TYPE_IQ2_S, GGML_TYPE_IQ2_XXS, GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ3_S, GGML_TYPE_Q2_K, GGML_TYPE_Q3_K, GGML_TYPE_MXFP4, GGML_TYPE_Q4_0, GGML_TYPE_Q4_K, GGML_TYPE_IQ4_XS, GGML_TYPE_IQ4_NL}) {
++        test_cases.emplace_back(new test_mul_mat_id(type_a, GGML_TYPE_F32, 384, 6, false, 2304, 1, 5120));
++        test_cases.emplace_back(new test_mul_mat_id(type_a, GGML_TYPE_F32, 384, 6, false, 5120, 1, 2304));
++    }
++    // DeepSeek-V4.1-Flash dense decode shapes (m = out rows, k = in), batch 1, plus a large peak-bandwidth case
++    for (ggml_type type_a : {GGML_TYPE_Q8_0, GGML_TYPE_Q6_K, GGML_TYPE_Q5_K, GGML_TYPE_Q5_0, GGML_TYPE_Q4_K, GGML_TYPE_Q4_0, GGML_TYPE_MXFP4, GGML_TYPE_IQ4_NL, GGML_TYPE_BF16}) {
++        test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,  1280, 1,  5120, {1, 1}, {1, 1}));  // q_a
++        test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32, 32768, 1,  1280, {1, 1}, {1, 1}));  // q_b
++        test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,  1024, 1,  4096, {8, 1}, {1, 1}));  // o_a (8 groups)
++        test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,  5120, 1,  8192, {1, 1}, {1, 1}));  // o_b
++        test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,  2304, 1,  5120, {1, 1}, {1, 1}));  // shexp up/gate
++        test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,129280, 1,  5120, {1, 1}, {1, 1}));  // output
++        test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32, 16384, 1, 16384, {1, 1}, {1, 1}));  // peak
++    }
+     test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F8_E4M3, GGML_TYPE_BF16, 768, 64, 2048, {1, 1}, {1, 1}));
+     test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F8_E4M3, GGML_TYPE_BF16, 768, 512, 2048, {1, 1}, {1, 1}));
+ 
