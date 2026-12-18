@@ -86,8 +86,20 @@ ENVIRONMENT:
 ";
 
 fn main() -> anyhow::Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("open_skydive=info"))
-        .init();
+    let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("open_skydive=info"));
+    // Started from Finder there is no terminal and stderr goes nowhere: log to a file
+    // next to the config instead (open-skydive.log, the previous run in .log.1).
+    use std::io::IsTerminal;
+    if !std::io::stderr().is_terminal() {
+        let dir = config::Config::dir();
+        let path = dir.join("open-skydive.log");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::rename(&path, dir.join("open-skydive.log.1"));
+        if let Ok(f) = std::fs::File::create(&path) {
+            logger.target(env_logger::Target::Pipe(Box::new(f)));
+        }
+    }
+    logger.init();
 
     if let Some(result) = bench::from_args(&std::env::args().skip(1).collect::<Vec<_>>()) {
         return result;
